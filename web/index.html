@@ -289,15 +289,78 @@ function renderAll(m) {
   const inp = $('#q'); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
   inp.oninput = () => { window._q = inp.value; renderAll(m); };
 }
+// ---------------------------------------------------------------- 三角套利整數掛單
+// 交易所只能整數交易：每一步「付 X 個、換 Y 個」都要是整數。
+// 從持有的 a 出發，試各種起始數量，模擬每步無條件捨去後的結果，找淨賺最多的那個。
+function simulate(rates, x1) {
+  const steps = []; let give = x1, left = [];
+  for (let k = 0; k < rates.length; k++) {
+    const r = rates[k];
+    const get = Math.floor(give * r + 1e-9);
+    if (get < 1) return null;
+    // 實際只需要付這麼多就能換到 get 個，剩下的是零頭
+    const need = Math.min(give, Math.ceil(get / r - 1e-9));
+    steps.push({give: need, get});
+    if (give - need > 0) left.push({k, n: give - need});
+    give = get;
+  }
+  return {steps, back: give, left};
+}
+function planCycle(ids, rates, held, capEx) {
+  const pa = priceEx(ids[0]) || 0;
+  let maxX = Math.floor(held);
+  if (pa > 0 && capEx) maxX = Math.min(maxX, Math.max(1, Math.floor(capEx / pa)));
+  if (maxX < 1) return null;
+  const cands = new Set();
+  for (let x = Math.max(1, maxX - 3000); x <= maxX; x++) cands.add(x);
+  for (let x = 1; x <= Math.min(maxX, 3000); x++) cands.add(x);
+  let best = null;
+  for (const x of cands) {
+    const r = simulate(rates, x);
+    if (!r) continue;
+    // 損益以崇高計：拿回的 a − 付出的 a，零頭也按市價算進去
+    const leftEx = r.left.reduce((t, l) => t + l.n * (priceEx(ids[l.k]) || 0), 0);
+    const gainEx = (r.back - r.steps[0].give) * pa + leftEx;
+    if (!best || gainEx > best.gainEx + 1e-9 || (Math.abs(gainEx - best.gainEx) < 1e-9 && x < best.x)) best = {...r, x, gainEx, leftEx, capped: maxX < Math.floor(held)};
+  }
+  return best && best.gainEx > 0 ? best : null;
+}
+function heldOf(id) { return HOLD.filter(h => h.id === id).reduce((t, h) => t + h.qty, 0); }
+function planHtml(c, startId) {
+  const k = c.ids.indexOf(startId);
+  const ids = c.ids.slice(k).concat(c.ids.slice(0, k));
+  const rates = c.legs.slice(k).concat(c.legs.slice(0, k)).map(l => l.rate);
+  const held = heldOf(startId);
+  const p = planCycle(ids, rates, held, c.minLegVolEx * 0.2);
+  if (!p) return `<div class="mut" style="font-size:13px">用你持有的 ${fmt(held)} 個${esc(nm(startId))}，整數化之後賺不到錢（數量太少或零頭吃掉利潤）。</div>`;
+  const n = i => esc(nm(ids[i % 3]));
+  return `<div class="route best" style="font-size:13px">
+    <b>依你的持倉（${fmt(held)} 個${esc(nm(startId))}）建議這樣掛：</b>
+    <ol style="margin:4px 0 4px;padding-left:20px">${p.steps.map((st, i) =>
+      `<li>付 <b>${fmt(st.give, 0)}</b> 個${n(i)} → 換 <b>${fmt(st.get, 0)}</b> 個${n(i + 1)}　<span class="mut">（比例 ${st.give}:${st.get}）</span></li>`).join('')}</ol>
+    拿回 <b>${fmt(p.back, 0)}</b> 個${n(0)}，淨賺 <b class="up">${fmt(p.back - p.steps[0].give, 0)} 個${n(0)}</b>
+    ${p.left.length ? `，另外剩零頭 ${p.left.map(l => `${fmt(l.n, 0)} 個${n(l.k)}`).join('、')}` : ''}
+    ，合計約 <b class="up">+${fmt(cv(p.gainEx))} ${U()}</b>
+    ${p.capped ? `<br><span class="mut">只用了 ${fmt(p.x, 0)} 個：超過這個量會占到市場一小時成交量的 20% 以上，容易把價格推走。</span>` : ''}
+  </div>`;
+}
+
 function renderArb(m) {
   const cs = ARB.cycles || [];
-  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。「已持續」越多小時越可能真的做得到。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
+  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。有在「我的持倉」輸入持有量的話，每張卡片會直接算出每一步要掛的整數數量（交易所只能整數交易）。「已持續」越多小時越可能真的做得到。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
     (cs.length ? `<div class="cards">${cs.slice(0, 60).map(c => `<div class="card">
       <h3>${c.path.map(esc).join(' → ')} → ${esc(c.path[0])}</h3>
       <div><span class="big">+${c.profitPct.toFixed(1)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span>${c.suspect ? '<span class="tag d">疑似異常</span>' : ''}</div>
       <div class="mut" style="font-size:13px">估計每小時可賺 <b style="color:var(--gold)">${fmt(cv(c.estProfitEx), 0)}</b> ${U()}（最小一段成交額 ${fmt(cv(c.minLegVolEx), 0)} ${U()}）</div>
       <ol>${c.legs.map(l => `<li>1 <b>${esc(l.from)}</b> 換 <b>${fmt(l.rate, 4)}</b> ${esc(l.to)}　<span class="mut">成交 ${fmt(cv(l.volEx), 0)} ${U()}</span></li>`).join('')}</ol>
+      ${arbPlanFor(c)}
     </div>`).join('')}</div>` : '<div class="empty">這一小時沒有超過門檻的三角套利。</div>');
+}
+function arbPlanFor(c) {
+  // 從持倉裡價值最高、又在這條路線上的貨幣出發
+  const owned = c.ids.filter(id => heldOf(id) > 0).sort((a, b) => heldOf(b) * (priceEx(b) || 0) - heldOf(a) * (priceEx(a) || 0));
+  if (!owned.length) return `<div class="mut" style="font-size:12px">在「我的持倉」輸入${c.ids.map(nm).map(esc).join('、')}其中一種的持有量，就會算出整數掛單數量。</div>`;
+  return planHtml(c, owned[0]);
 }
 function renderSpread(m) {
   const ss = ARB.spreads || [];
@@ -408,15 +471,13 @@ function renderHold(m) {
           ${r.thin ? '<span class="tag d">你的量偏大，可能會把價格推走</span>' : ''}</div>`;
       }).join('') : '<div class="mut">上一小時找不到足夠成交量的換匯路線。</div>';
     }
-    const cyc = (ARB.cycles || []).filter(c => !c.suspect && c.ids.includes(h.id)).slice(0, 3);
+    const cyc = (ARB.cycles || []).filter(c => !c.suspect && c.ids.includes(h.id)).slice(0, 5);
     if (cyc.length) {
       const valEx = h.qty * pEx;
       html += `<h4>可以用這筆持倉做的三角套利</h4>` + cyc.map(c => {
         const k = c.ids.indexOf(h.id), path = c.ids.slice(k).concat(c.ids.slice(0, k));
-        const gainEx = Math.min(valEx, c.minLegVolEx) * c.profitPct / 100;
         return `<div class="route">${path.map(nm).map(esc).join(' → ')} → ${esc(nm(h.id))}
-          <b class="up">+${c.profitPct.toFixed(1)}%</b>，用你的持倉一輪約賺 <b>${fmt(cv(gainEx))} ${U()}</b>
-          <span class="mut">（已持續 ${c.persistHours} 小時）</span></div>`;
+          <b class="up">+${c.profitPct.toFixed(1)}%</b> <span class="mut">（已持續 ${c.persistHours} 小時）</span></div>${planHtml(c, h.id)}`;
       }).join('');
     }
     html += '</div>';
