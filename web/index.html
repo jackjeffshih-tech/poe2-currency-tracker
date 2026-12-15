@@ -442,15 +442,22 @@ const nm = id => { const o = OV.items.find(x => x.id === id); return o ? o.name 
 // 找出把 qty 個 from 換成 target 的路線：直接換，或經過一種中間商品
 function bestRoutes(from, target, qty) {
   const g = graph().out, res = [], valEx = qty * (priceEx(from) || 0);
+  // 交易所只能整數交易：每一步換到的數量都無條件捨去
+  const fl = x => Math.floor(x + 1e-9);
   for (const e1 of g.get(from) || []) {
-    if (e1.to === target) res.push({path: [from, target], amount: qty * e1.rate, minVol: e1.vol});
+    if (e1.to === target) res.push({path: [from, target], amount: fl(qty * e1.rate), mid: [], minVol: e1.vol});
     else for (const e2 of g.get(e1.to) || []) {
-      if (e2.to === target) res.push({path: [from, e1.to, target], amount: qty * e1.rate * e2.rate, minVol: Math.min(e1.vol, e2.vol)});
+      if (e2.to !== target) continue;
+      const m1 = fl(qty * e1.rate);
+      if (m1 < 1) continue;
+      res.push({path: [from, e1.to, target], amount: fl(m1 * e2.rate), mid: [m1], minVol: Math.min(e1.vol, e2.vol)});
     }
   }
-  // 太冷門的路線（一小時成交額不到 50 崇高）不列入
-  return res.filter(r => r.minVol >= 50).map(r => ({...r, thin: valEx > r.minVol * 0.3}))
-    .sort((a, b) => b.amount - a.amount).slice(0, 4);
+  const direct = res.find(r => r.path.length === 2);
+  // 太冷門的路線（一小時成交額不到 200 崇高）不列入；比直接換多 15% 以上的多半是冷門市場怪價格，標示出來
+  return res.filter(r => r.minVol >= 200 && r.amount >= 1)
+    .map(r => ({...r, thin: valEx > r.minVol * 0.3, odd: direct && direct.amount > 0 && r.amount > direct.amount * 1.15}))
+    .sort((a, b) => (a.odd - b.odd) || (b.amount - a.amount)).slice(0, 4);
 }
 function advice(o) {
   if (!o) return ['mut', '沒有近期成交資料'];
@@ -524,8 +531,10 @@ function renderHold(m) {
       d += `<h4>全部換成 ${U()}石 的最佳路線（依上一小時成交均價）</h4>`;
       d += rs.length ? rs.map((x, k) => {
         const extra = direct && x !== direct ? ` <span class="${x.amount >= direct.amount ? 'up' : 'down'}">比直接換${x.amount >= direct.amount ? '多' : '少'} ${fmt(Math.abs(x.amount / direct.amount - 1) * 100, 1)}%</span>` : '';
-        return `<div class="route ${k === 0 ? 'best' : ''}">${k === 0 ? '<b>最佳：</b>' : ''}${x.path.map(nm).map(esc).join(' → ')}
-          ，可換到 <b>${fmt(x.amount)} ${U()}</b>${extra}
+        const steps = x.mid.length ? `（先換到 ${fmt(x.mid[0], 0)} 個${esc(nm(x.path[1]))}）` : '';
+        return `<div class="route ${k === 0 && !x.odd ? 'best' : ''}">${k === 0 && !x.odd ? '<b>最佳：</b>' : ''}${x.path.map(nm).map(esc).join(' → ')}
+          ，可換到 <b>${fmt(x.amount, 0)} 個${U()}石</b>${steps}${extra}
+          ${x.odd ? '<span class="tag d">疑似異常價格，先到交易所確認</span>' : ''}
           ${x.thin ? '<span class="tag d">你的量偏大，可能會把價格推走</span>' : ''}</div>`;
       }).join('') : '<div class="mut">上一小時找不到足夠成交量的換匯路線。</div>';
     }
