@@ -532,6 +532,8 @@ def compute_overview(con, cfg):
             "icon": (names.get(item) or {}).get("icon"),
             "price": price,
             "chg1h": chg(1), "chg24h": chg(24), "chg7d": chg(24 * 7),
+            "c7d": closes[-1 - 24 * 7] if len(closes) > 24 * 7 else None,
+            "volSurgeRaw": vol_surge,
             "vol24": vol24, "volSurge": vol_surge,
             "ma6": ma6, "ma24": ma24, "cross": cross,
             "trendDay": trend_day, "r2": r2,

@@ -20,6 +20,10 @@
   nav button { background: none; border: 1px solid transparent; color: var(--muted); padding: 6px 14px;
                border-radius: 6px; cursor: pointer; font: inherit; }
   nav button.on { color: var(--text); border-color: var(--line); background: var(--panel); }
+  .ccy { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; margin-left: 12px; }
+  .ccy button { background: var(--panel); border: 1px solid var(--line); color: var(--muted); padding: 4px 10px;
+                border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+  .ccy button.on { color: #1d1916; background: var(--gold); border-color: var(--gold); }
   main { padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
   .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
   .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
@@ -74,6 +78,9 @@
     <button data-tab="spread">掛單賺價差</button>
     <button data-tab="all">全部商品</button>
   </nav>
+  <div class="ccy" id="ccy" title="計價貨幣">計價：
+    <button data-c="E">崇高 E</button><button data-c="C">混沌 C</button><button data-c="D">神聖 D</button>
+  </div>
   <div id="status">載入中…</div>
 </header>
 <main id="main"></main>
@@ -86,10 +93,9 @@
       <button data-tf="4h">4 小時</button>
       <button data-tf="1d">1 天</button>
     </div>
-    <label class="chk"><input type="checkbox" id="inDiv">以神聖石計價</label>
     <button class="close" onclick="closeDetail()">關閉 ✕</button>
   </div>
-  <div class="legend">K 線：開＝上一小時收盤，收＝本小時成交均價，高低＝本小時成交比例範圍。<span style="color:#f2c14e">━ MA6</span>　<span style="color:#6ea8fe">━ MA24</span>　下方柱狀＝每小時成交額（崇高石）</div>
+  <div class="legend">K 線：開＝上一小時收盤，收＝本小時成交均價，高低＝本小時成交比例範圍。<span style="color:#f2c14e">━ MA6</span>　<span style="color:#6ea8fe">━ MA24</span>　下方柱狀＝每小時成交額（依目前計價貨幣）</div>
   <div id="chart"></div>
   <div id="vchart"></div>
   <div id="mk"></div>
@@ -149,14 +155,55 @@ function spark(arr) {
   const col = arr[arr.length - 1] >= arr[0] ? '#3fbf7f' : '#e5534b';
   return `<svg width="${w}" height="${h}"><polyline fill="none" stroke="${col}" stroke-width="1.4" points="${pts}"/></svg>`;
 }
+// ---------------------------------------------------------------- 計價貨幣（E 崇高 / C 混沌 / D 神聖）
+const EX_ID = 'Metadata/Items/Currency/CurrencyAddModToRare';
+const CCY = {E: {id: EX_ID, name: '崇高'}, C: {id: 'Metadata/Items/Currency/CurrencyRerollRare', name: '混沌'},
+             D: {id: 'Metadata/Items/Currency/CurrencyModValues', name: '神聖'}};
+let CC = localStorage.getItem('ccy') || 'E';
+if (!CCY[CC]) CC = 'E';
+const U = () => CCY[CC].name;
+function setCcy(c, quiet) {
+  CC = c; localStorage.setItem('ccy', c);
+  document.querySelectorAll('#ccy button').forEach(b => b.classList.toggle('on', b.dataset.c === c));
+  if (quiet) return;
+  render(); if (CUR) openDetail(CUR);
+}
+function anchorItem() { return CC === 'E' ? null : OV.items.find(x => x.id === CCY[CC].id); }
+function rateNow() { const a = anchorItem(); return a ? a.price : 1; }
+// 把以崇高計的數值換成目前計價貨幣
+const cv = x => x == null ? null : x / rateNow();
+function linreg(ys) {
+  const n = ys.length; if (n < 3) return [0, 0];
+  const mx = (n - 1) / 2, my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxx = 0, sxy = 0, syy = 0;
+  ys.forEach((y, x) => { sxx += (x - mx) ** 2; sxy += (x - mx) * (y - my); syy += (y - my) ** 2; });
+  return [sxx ? sxy / sxx : 0, sxx && syy ? sxy * sxy / (sxx * syy) : 0];
+}
+function derive(o) {
+  const a = anchorItem();
+  const as = a ? a.spark : null, n = o.spark.length;
+  const s = o.spark.map((v, i) => as ? v / (as[as.length - n + i] || as[as.length - 1]) : v);
+  const ch = h => n > h && s[n - 1 - h] > 0 ? (s[n - 1] / s[n - 1 - h] - 1) * 100 : null;
+  const last48 = s.slice(-48).filter(v => v > 0).map(Math.log);
+  const [slope, r2] = linreg(last48);
+  const trendDay = (Math.exp(slope * 24) - 1) * 100;
+  let score = trendDay * r2;
+  if (o.cross === 'golden') score += 2;
+  if (o.volSurge && o.volSurge > 1.5) score += Math.min(3, o.volSurge - 1);
+  if (o.active < 12) score *= 0.5;
+  const c7 = o.c7d && (!a || a.c7d) ? (o.price / rateNow()) / (o.c7d / (a ? a.c7d : 1)) : null;
+  return {...o, price: o.price / rateNow(), priceEx: o.price, chg1h: ch(1), chg24h: ch(24),
+          chg7d: c7 ? (c7 - 1) * 100 : null, trendDay, r2, score, vol24: o.vol24 / rateNow(), spark: s};
+}
+
 function nameCell(o) {
   const img = o.icon ? `<img src="${esc(o.icon)}" loading="lazy" alt="">` : '<span style="width:26px"></span>';
   const sub = o.en && o.en !== o.name ? `<small>${esc(o.en)}</small>` : '';
   return `<div class="name">${img}<div>${esc(o.name)}${sub}</div></div>`;
 }
 function priceCell(o) {
-  const ex = `${fmt(o.price)} 崇高`;
-  return o.priceDiv != null && o.priceDiv >= 0.05 ? `${ex}<br><span class="mut">${fmt(o.priceDiv, 3)} 神聖</span>` : ex;
+  const main = `${fmt(o.price)} ${U()}`;
+  return CC !== 'E' ? `${main}<br><span class="mut">${fmt(o.priceEx)} 崇高</span>` : main;
 }
 
 async function load() {
@@ -200,19 +247,19 @@ function tableRows(rows, key) {
 }
 function head(key) {
   return `<tr>${th(key, 'name', '商品', 'l')}${th(key, 'price', '價格')}${th(key, 'chg1h', '1 小時')}${th(key, 'chg24h', '24 小時')}${th(key, 'chg7d', '7 天')}
-    ${th(key, 'trendDay', '48h 趨勢/日')}${th(key, 'vol24', '24h 成交額(崇高)')}<th class="l">訊號</th><th>近 72 小時</th>
+    ${th(key, 'trendDay', '48h 趨勢/日')}${th(key, 'vol24', `24h 成交額(${U()})`)}<th class="l">訊號</th><th>近 72 小時</th>
     ${key === 'invest' ? th(key, 'score', '投資分數') : ''}</tr>`;
 }
 
 function renderInvest(m) {
-  let rows = OV.items.filter(o => o.liquid && o.score > 0);
+  let rows = OV.items.filter(o => o.liquid && o.id !== CCY[CC].id).map(derive).filter(o => o.score > 0);
   rows = sortRows(rows, 'invest').slice(0, 60);
   m.innerHTML = `<p class="hint">挑出 24 小時成交額夠大、近 48 小時穩定上漲的商品。投資分數 ＝ 每日趨勢 × 趨勢穩定度(R²)，再加上黃金交叉、成交量放大的加分。分數高代表「漲得穩又有人在買」，但不保證會繼續漲。</p>
     <table><thead>${head('invest')}</thead><tbody>${tableRows(rows, 'invest')}</tbody></table>`;
 }
 function renderAll(m) {
   const q = (window._q || '').trim().toLowerCase();
-  let rows = OV.items.filter(o => !q || o.name.toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q));
+  let rows = OV.items.filter(o => !q || o.name.toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q)).map(derive);
   rows = sortRows(rows, 'all');
   m.innerHTML = `<div class="toolbar"><input type="search" id="q" placeholder="搜尋商品（中文或英文）" value="${esc(window._q || '')}">
     <span class="mut">共 ${rows.length} 項，點任一列看 K 線</span></div>
@@ -226,8 +273,8 @@ function renderArb(m) {
     (cs.length ? `<div class="cards">${cs.slice(0, 60).map(c => `<div class="card">
       <h3>${c.path.map(esc).join(' → ')} → ${esc(c.path[0])}</h3>
       <div><span class="big">+${c.profitPct.toFixed(1)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span>${c.suspect ? '<span class="tag d">疑似異常</span>' : ''}</div>
-      <div class="mut" style="font-size:13px">估計每小時可賺 <b style="color:var(--gold)">${fmt(c.estProfitEx, 0)}</b> 崇高（最小一段成交額 ${fmt(c.minLegVolEx, 0)}）</div>
-      <ol>${c.legs.map(l => `<li>1 <b>${esc(l.from)}</b> 換 <b>${fmt(l.rate, 4)}</b> ${esc(l.to)}　<span class="mut">成交 ${fmt(l.volEx, 0)} 崇高</span></li>`).join('')}</ol>
+      <div class="mut" style="font-size:13px">估計每小時可賺 <b style="color:var(--gold)">${fmt(cv(c.estProfitEx), 0)}</b> ${U()}（最小一段成交額 ${fmt(cv(c.minLegVolEx), 0)} ${U()}）</div>
+      <ol>${c.legs.map(l => `<li>1 <b>${esc(l.from)}</b> 換 <b>${fmt(l.rate, 4)}</b> ${esc(l.to)}　<span class="mut">成交 ${fmt(cv(l.volEx), 0)} ${U()}</span></li>`).join('')}</ol>
     </div>`).join('')}</div>` : '<div class="empty">這一小時沒有超過門檻的三角套利。</div>');
 }
 function renderSpread(m) {
@@ -241,13 +288,13 @@ function renderSpread(m) {
       const img = s.icon ? `<img src="${esc(s.icon)}" loading="lazy" alt="">` : '<span style="width:26px"></span>';
       return `<tr class="row" data-id="${esc(s.goodsId)}">
       <td class="l"><div class="name">${img}<div>${esc(s.goods)}<small>用${esc(s.quote)}交易</small></div></div></td>
-      <td>${fmt(s.buy, 3)} ${esc(s.quote)}</td>
-      <td>${fmt(s.sell, 3)} ${esc(s.quote)}</td>
-      <td class="up">${fmt(s.unitProfitEx)} 崇高<br><span class="mut">+${s.marginPct.toFixed(0)}%</span></td>
+      <td>${fmt(s.buy, 3)} ${esc(s.quote)}${s.quote === U() + '石' ? '' : `<br><span class="mut">≈ ${fmt(cv(s.buy * (s.quoteId === EX_ID ? 1 : (OV.items.find(x => x.id === s.quoteId) || {price: 1}).price)), 3)} ${U()}</span>`}</td>
+      <td>${fmt(s.sell, 3)} ${esc(s.quote)}${s.quote === U() + '石' ? '' : `<br><span class="mut">≈ ${fmt(cv(s.sell * (s.quoteId === EX_ID ? 1 : (OV.items.find(x => x.id === s.quoteId) || {price: 1}).price)), 3)} ${U()}</span>`}</td>
+      <td class="up">${fmt(cv(s.unitProfitEx))} ${U()}<br><span class="mut">+${s.marginPct.toFixed(0)}%</span></td>
       <td>${fmt(s.qty, 0)} 個</td>
-      <td><b style="color:var(--gold)">${fmt(s.roundProfitEx, 0)} 崇高</b></td>
-      <td>${fmt(s.capitalEx, 0)} 崇高</td>
-      <td>${fmt(s.hourUnits, 0)} 個<br><span class="mut">${fmt(s.volEx, 0)} 崇高</span></td></tr>`;
+      <td><b style="color:var(--gold)">${fmt(cv(s.roundProfitEx), 0)} ${U()}</b></td>
+      <td>${fmt(cv(s.capitalEx), 0)} ${U()}</td>
+      <td>${fmt(s.hourUnits, 0)} 個<br><span class="mut">${fmt(cv(s.volEx), 0)} ${U()}</span></td></tr>`;
     }).join('') + '</tbody></table>';
 }
 
@@ -256,15 +303,27 @@ async function openDetail(id) {
   if (!OV.items.some(x => x.id === id)) return;
   CUR = id; $('#detail').style.display = 'block';
   const d = await api('candles', id);
+  // 換算成目前計價貨幣：每根 K 線除以「當時」的計價貨幣價格
+  if (CC !== 'E' && id !== CCY[CC].id) {
+    const ad = await api('candles', CCY[CC].id);
+    const m = new Map(ad.candles.map(k => [k.t, k.c]));
+    let last = ad.candles.length ? ad.candles[0].c : 1;
+    d.candles = d.candles.map(k => {
+      if (m.has(k.t)) last = m.get(k.t);
+      return {t: k.t, o: k.o / last, h: k.h / last, l: k.l / last, c: k.c / last, v: k.v / last};
+    });
+  } else if (id === CCY[CC].id && CC !== 'E') {
+    d.candles = d.candles.map(k => ({...k, o: 1, h: 1, l: 1, c: 1, v: k.v / k.c}));
+  }
   d.candles = aggregate(d.candles, TF);
   const info = d.info || {};
   $('#dName').textContent = d.name; $('#dIcon').src = info.icon || '';
   $('#dIcon').style.visibility = info.icon ? 'visible' : 'hidden';
-  const o = OV.items.find(x => x.id === id);
-  $('#dSub').innerHTML = (info.en ? esc(info.en) + '　' : '') + (o ? `現價 ${fmt(o.price)} 崇高　24h ${pct(o.chg24h)}　7 天 ${pct(o.chg7d)}` : '');
+  const o0 = OV.items.find(x => x.id === id), o = o0 && derive(o0);
+  $('#dSub').innerHTML = (info.en ? esc(info.en) + '　' : '') + (o ? `現價 ${fmt(o.price)} ${U()}　24h ${pct(o.chg24h)}　7 天 ${pct(o.chg7d)}` : '');
   drawChart(d.candles);
-  $('#mk').innerHTML = `<table><thead><tr><th class="l">可直接兌換的商品（最新一小時）</th><th>1 個本商品換</th><th>成交額(崇高)</th></tr></thead><tbody>` +
-    d.markets.slice(0, 40).map(x => `<tr class="row" data-id="${esc(x.otherId)}"><td class="l">${esc(x.other)}</td><td>${fmt(x.rate, 4)}</td><td>${fmt(x.volEx, 0)}</td></tr>`).join('') + '</tbody></table>';
+  $('#mk').innerHTML = `<table><thead><tr><th class="l">可直接兌換的商品（最新一小時）</th><th>1 個本商品換</th><th>成交額(${U()})</th></tr></thead><tbody>` +
+    d.markets.slice(0, 40).map(x => `<tr class="row" data-id="${esc(x.otherId)}"><td class="l">${esc(x.other)}</td><td>${fmt(x.rate, 4)}</td><td>${fmt(cv(x.volEx), 0)}</td></tr>`).join('') + '</tbody></table>';
 }
 function closeDetail() { $('#detail').style.display = 'none'; CUR = null; }
 
@@ -273,7 +332,7 @@ function drawChart(candles) {
   const el = $('#chart'), vel = $('#vchart');
   if (chart) { chart.remove(); chart = null; }
   if (vchart) { vchart.remove(); vchart = null; }
-  const div = $('#inDiv').checked && OV.divine ? OV.divine : 1;
+  const div = 1;
   const base = {
     autoSize: true,
     layout: {background: {color: '#1d1916'}, textColor: '#9b8c7c'},
@@ -321,7 +380,8 @@ document.querySelectorAll('#tf button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#tf button').forEach(x => x.classList.toggle('on', x === b));
   TF = b.dataset.tf; if (CUR) openDetail(CUR);
 });
-$('#inDiv').onchange = () => CUR && openDetail(CUR);
+document.querySelectorAll('#ccy button').forEach(b => b.onclick = () => setCcy(b.dataset.c));
+setCcy(CC, true);
 document.addEventListener('click', e => {
   const s = e.target.closest('th[data-sort]');
   if (s) {
