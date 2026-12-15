@@ -93,7 +93,7 @@
     <button data-tab="spread">掛單賺價差</button>
     <button data-tab="all">全部商品</button>
     <button data-tab="lineage">族裔寶石</button>
-    <button data-tab="hold">我的持倉</button>
+    <button data-tab="hold">持有通貨</button>
   </nav>
   <div class="ccy" id="ccy" title="計價貨幣">計價：
     <button data-c="E">崇高 E</button><button data-c="C">混沌 C</button><button data-c="D">神聖 D</button>
@@ -371,7 +371,7 @@ function planHtml(c, startId) {
   if (!p) return `<div class="mut" style="font-size:13px">用你持有的 ${fmt(held)} 個${esc(nm(startId))}，整數化之後賺不到錢（數量太少或零頭吃掉利潤）。</div>`;
   const n = i => esc(nm(ids[i % 3]));
   return `<div class="route best" style="font-size:13px">
-    <b>依你的持倉（${fmt(held)} 個${esc(nm(startId))}）建議這樣掛：</b>
+    <b>依你持有的（${fmt(held)} 個${esc(nm(startId))}）建議這樣掛：</b>
     <ol style="margin:4px 0 4px;padding-left:20px">${p.steps.map((st, i) =>
       `<li>付 <b>${fmt(st.give, 0)}</b> 個${n(i)} → 換 <b>${fmt(st.get, 0)}</b> 個${n(i + 1)}　<span class="mut">（比例 ${st.give}:${st.get}）</span></li>`).join('')}</ol>
     拿回 <b>${fmt(p.back, 0)}</b> 個${n(0)}，淨賺 <b class="up">${fmt(p.back - p.steps[0].give, 0)} 個${n(0)}</b>
@@ -383,7 +383,7 @@ function planHtml(c, startId) {
 
 function renderArb(m) {
   const cs = ARB.cycles || [];
-  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。有在「我的持倉」輸入持有量的話，每張卡片會直接算出每一步要掛的整數數量（交易所只能整數交易）。「已持續」越多小時越可能真的做得到。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
+  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。有在「持有通貨」輸入持有量的話，每張卡片會直接算出每一步要掛的整數數量（交易所只能整數交易）。「已持續」越多小時越可能真的做得到。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
     (cs.length ? `<div class="cards">${cs.slice(0, 60).map(c => `<div class="card">
       <h3>${c.path.map(esc).join(' → ')} → ${esc(c.path[0])}</h3>
       <div><span class="big">+${c.profitPct.toFixed(1)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span>${c.suspect ? '<span class="tag d">疑似異常</span>' : ''}</div>
@@ -395,7 +395,7 @@ function renderArb(m) {
 function arbPlanFor(c) {
   // 從持倉裡價值最高、又在這條路線上的貨幣出發
   const owned = c.ids.filter(id => heldOf(id) > 0).sort((a, b) => heldOf(b) * (priceEx(b) || 0) - heldOf(a) * (priceEx(a) || 0));
-  if (!owned.length) return `<div class="mut" style="font-size:12px">在「我的持倉」輸入${c.ids.map(nm).map(esc).join('、')}其中一種的持有量，就會算出整數掛單數量。</div>`;
+  if (!owned.length) return `<div class="mut" style="font-size:12px">在「持有通貨」輸入${c.ids.map(nm).map(esc).join('、')}其中一種的持有量，就會算出整數掛單數量。</div>`;
   return planHtml(c, owned[0]);
 }
 function renderSpread(m) {
@@ -419,7 +419,7 @@ function renderSpread(m) {
     }).join('') + '</tbody></table>';
 }
 
-// ---------------------------------------------------------------- 我的持倉（只存在這台裝置的瀏覽器）
+// ---------------------------------------------------------------- 持有通貨（只存在這台裝置的瀏覽器）
 let HOLD = [];
 try { HOLD = JSON.parse(localStorage.getItem('holdings') || '[]'); } catch (e) { HOLD = []; }
 const saveHold = () => localStorage.setItem('holdings', JSON.stringify(HOLD));
@@ -469,104 +469,103 @@ function importFromHash() {
   for (const [key, qty, cost, ccy] of list) {
     const o = OV.items.find(x => x.id === key || x.en === key || x.name === key);
     if (!o) { miss.push(key); continue; }
-    const c = CCY[ccy] ? ccy : 'E';
-    // 沒給成本 → 用目前市價當成本
-    const unit = cost == null ? o.price / (c === 'E' ? 1 : (OV.items.find(x => x.id === CCY[c].id) || {price: 1}).price) : cost;
-    out.push({id: o.id, qty: +qty, cost: +(+unit).toPrecision(6), ccy: c});
+    out.push({id: o.id, qty: +qty});
   }
   HOLD = out; saveHold();
   history.replaceState(null, '', location.pathname + location.search);
   TAB = 'hold';
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.tab === 'hold'));
-  window._holdMsg = `已匯入 ${out.length} 筆持倉` + (miss.length ? `，找不到：${miss.join('、')}（可能上一小時沒有成交）` : '');
+  window._holdMsg = `已匯入 ${out.length} 種持有通貨` + (miss.length ? `，找不到：${miss.join('、')}（可能上一小時沒有成交）` : '');
 }
 function alertHold(t) { window._holdMsg = t; }
 function exportLink() {
-  const data = HOLD.map(h => [(OV.items.find(x => x.id === h.id) || {}).en || h.id, h.qty, h.cost, h.ccy]);
+  const data = HOLD.map(h => [(OV.items.find(x => x.id === h.id) || {}).en || h.id, h.qty]);
   return location.origin + location.pathname + '#import=' + b64enc(JSON.stringify(data));
 }
 
 function renderHold(m) {
   const opts = OV.items.map(o => `<option value="${esc(o.name)}${o.en && o.en !== o.name ? '｜' + esc(o.en) : ''}">`).join('');
-  let html = `<p class="hint">輸入你現在持有的通貨與買進成本，網站會算目前損益，並幫你找把它換成<b>${U()}石</b>最划算的路線（右上角切換目標貨幣），
-    以及可以拿它來做的三角套利。資料只存在這台裝置的瀏覽器裡，不會上傳；換電腦或手機要重新輸入。</p>
+  let html = `<p class="hint">輸入你持有的通貨數量，網站會算出現值，並幫你找把它換成<b>${U()}石</b>最划算的路線（右上角切換目標貨幣），
+    以及能用它來做的三角套利和整數掛單數量。資料只存在這台裝置的瀏覽器，不會上傳；用「複製匯入連結」可以帶到其他電腦或手機。</p>
     <div class="form">
-      <input list="hitems" id="hName" placeholder="商品名稱（中文或英文）" style="width:240px">
+      <input list="hitems" id="hName" placeholder="通貨名稱（中文或英文）" style="width:240px">
       <datalist id="hitems">${opts}</datalist>
-      <input id="hQty" type="number" min="0" step="any" placeholder="數量" style="width:110px">
-      <input id="hCost" type="number" min="0" step="any" placeholder="每個成本" style="width:120px">
-      <select id="hCcy">${Object.entries(CCY).map(([k, v]) => `<option value="${k}" ${k === CC ? 'selected' : ''}>${v.name}石</option>`).join('')}</select>
-      <button class="btn" id="hAdd">加入持倉</button>
-      ${HOLD.length ? '<button class="btn ghost" id="hExport" title="複製連結，到其他電腦或手機打開就會帶入同樣的持倉">複製匯入連結</button>' : ''}
+      <input id="hQty" type="number" min="0" step="1" placeholder="數量" style="width:110px">
+      <button class="btn" id="hAdd">加入</button>
+      ${HOLD.length ? '<button class="btn ghost" id="hExport" title="複製連結，到其他電腦或手機打開就會帶入同樣的持有通貨">複製匯入連結</button>' : ''}
       <span class="mut" id="hMsg">${esc(window._holdMsg || '')}</span>
     </div>`;
   window._holdMsg = '';
-  if (!HOLD.length) html += '<div class="empty">還沒有持倉，先在上面輸入一筆。例如：神聖石、數量 20、每個成本 150 崇高石。</div>';
+  if (!HOLD.length) { m.innerHTML = html + '<div class="empty">還沒有資料，先在上面輸入一筆，例如：神聖石、數量 3。</div>'; bindHold(m); return; }
   const target = CCY[CC].id;
-  let totCost = 0, totNow = 0;
-  HOLD.forEach((h, i) => {
-    const o0 = OV.items.find(x => x.id === h.id), o = o0 && derive(o0);
-    const pEx = priceEx(h.id) || 0;
-    const costCcyEx = ccyPriceEx(h.ccy) || 1;
-    const nowInCostCcy = h.qty * pEx / costCcyEx;
-    const costTotal = h.qty * h.cost;
-    const pl = nowInCostCcy - costTotal, plPct = costTotal ? pl / costTotal * 100 : null;
-    totCost += costTotal * costCcyEx; totNow += h.qty * pEx;
-    const [ac, at] = advice(o);
-    const info = o0 || {};
-    html += `<div class="hcard"><h3>${info.icon ? `<img src="${esc(info.icon)}" alt="">` : ''}${esc(nm(h.id))}
-        <span class="mut" style="font-size:13px;font-weight:normal">× ${fmt(h.qty)}</span>
-        <button class="btn ghost" data-del="${i}" style="margin-left:auto">刪除</button></h3>
-      <div class="hgrid">
-        <div><small>成本</small>${fmt(h.cost)} ${CCY[h.ccy].name}／個，共 ${fmt(costTotal)} ${CCY[h.ccy].name}</div>
-        <div><small>現價</small>${fmt(pEx / costCcyEx)} ${CCY[h.ccy].name}／個</div>
-        <div><small>現值</small>${fmt(nowInCostCcy)} ${CCY[h.ccy].name}</div>
-        <div><small>未實現損益</small><b class="${pl >= 0 ? 'up' : 'down'}">${pl >= 0 ? '+' : ''}${fmt(pl)} ${CCY[h.ccy].name}</b> ${pct(plPct)}</div>
-        <div><small>走勢</small><span class="${ac}">${at}</span></div>
-      </div>`;
+  const rows = HOLD.map((h, i) => ({h, i, pEx: priceEx(h.id) || 0})).map(r => ({...r, valEx: r.h.qty * r.pEx}))
+    .sort((a, b) => b.valEx - a.valEx);
+  const totEx = rows.reduce((t, r) => t + r.valEx, 0);
+  // 總覽表：數量可以直接改
+  html += `<div class="hcard"><b>總值 ${fmt(cv(totEx))} ${U()}</b>　<span class="mut">共 ${rows.length} 種，數量可以直接在表格裡修改</span>
+    <table style="margin-top:8px"><thead><tr><th class="l">通貨</th><th>數量</th><th>單價</th><th>現值</th><th>佔比</th><th class="l">走勢</th><th></th></tr></thead><tbody>` +
+    rows.map(r => {
+      const o0 = OV.items.find(x => x.id === r.h.id), o = o0 && derive(o0), [ac, at] = advice(o);
+      return `<tr><td class="l">${o0 ? nameCell(o0) : esc(nm(r.h.id))}</td>
+        <td><input type="number" min="0" step="1" value="${r.h.qty}" data-qty="${r.i}" style="width:80px;text-align:right"></td>
+        <td>${fmt(cv(r.pEx))} ${U()}</td><td><b>${fmt(cv(r.valEx))}</b> ${U()}</td>
+        <td>${totEx ? (r.valEx / totEx * 100).toFixed(1) : 0}%</td>
+        <td class="l"><span class="${ac}">${at}</span></td>
+        <td><button class="btn ghost" data-del="${r.i}">刪除</button></td></tr>`;
+    }).join('') + '</tbody></table></div>';
+  // 每種通貨的換匯路線與套利（價值太低的收在最後）
+  const detail = r => {
+    const h = r.h, o0 = OV.items.find(x => x.id === h.id) || {};
+    let d = `<div class="hcard"><h3>${o0.icon ? `<img src="${esc(o0.icon)}" alt="">` : ''}${esc(nm(h.id))}
+      <span class="mut" style="font-size:13px;font-weight:normal">× ${fmt(h.qty)}，約 ${fmt(cv(r.valEx))} ${U()}</span></h3>`;
     if (h.id !== target) {
       const rs = bestRoutes(h.id, target, h.qty);
-      const direct = rs.find(r => r.path.length === 2);
-      html += `<h4>換成 ${U()}石 的最佳路線（依上一小時成交均價）</h4>`;
-      html += rs.length ? rs.map((r, k) => {
-        const extra = direct && r !== direct ? ` <span class="${r.amount >= direct.amount ? 'up' : 'down'}">比直接換${r.amount >= direct.amount ? '多' : '少'} ${fmt(Math.abs(r.amount / direct.amount - 1) * 100, 1)}%</span>` : '';
-        const realized = r.amount * ccyPriceEx(CC) / costCcyEx - costTotal;
-        return `<div class="route ${k === 0 ? 'best' : ''}">${k === 0 ? '<b>最佳：</b>' : ''}${r.path.map(nm).map(esc).join(' → ')}
-          ，可換到 <b>${fmt(r.amount)} ${U()}</b>${extra}
-          <span class="mut">　換完的損益 ${realized >= 0 ? '+' : ''}${fmt(realized)} ${CCY[h.ccy].name}</span>
-          ${r.thin ? '<span class="tag d">你的量偏大，可能會把價格推走</span>' : ''}</div>`;
+      const direct = rs.find(x => x.path.length === 2);
+      d += `<h4>全部換成 ${U()}石 的最佳路線（依上一小時成交均價）</h4>`;
+      d += rs.length ? rs.map((x, k) => {
+        const extra = direct && x !== direct ? ` <span class="${x.amount >= direct.amount ? 'up' : 'down'}">比直接換${x.amount >= direct.amount ? '多' : '少'} ${fmt(Math.abs(x.amount / direct.amount - 1) * 100, 1)}%</span>` : '';
+        return `<div class="route ${k === 0 ? 'best' : ''}">${k === 0 ? '<b>最佳：</b>' : ''}${x.path.map(nm).map(esc).join(' → ')}
+          ，可換到 <b>${fmt(x.amount)} ${U()}</b>${extra}
+          ${x.thin ? '<span class="tag d">你的量偏大，可能會把價格推走</span>' : ''}</div>`;
       }).join('') : '<div class="mut">上一小時找不到足夠成交量的換匯路線。</div>';
     }
     const cyc = (ARB.cycles || []).filter(c => !c.suspect && c.ids.includes(h.id)).slice(0, 5);
     if (cyc.length) {
-      const valEx = h.qty * pEx;
-      html += `<h4>可以用這筆持倉做的三角套利</h4>` + cyc.map(c => {
+      d += `<h4>可以用它做的三角套利</h4>` + cyc.map(c => {
         const k = c.ids.indexOf(h.id), path = c.ids.slice(k).concat(c.ids.slice(0, k));
         return `<div class="route">${path.map(nm).map(esc).join(' → ')} → ${esc(nm(h.id))}
           <b class="up">+${c.profitPct.toFixed(1)}%</b> <span class="mut">（已持續 ${c.persistHours} 小時）</span></div>${planHtml(c, h.id)}`;
       }).join('');
     }
-    html += '</div>';
-  });
-  if (HOLD.length > 1) {
-    const pl = cv(totNow - totCost);
-    html += `<div class="hcard"><b>總計</b>　成本 ${fmt(cv(totCost))} ${U()}　現值 ${fmt(cv(totNow))} ${U()}　
-      損益 <b class="${pl >= 0 ? 'up' : 'down'}">${pl >= 0 ? '+' : ''}${fmt(pl)} ${U()}</b> ${pct(totCost ? (totNow / totCost - 1) * 100 : null)}</div>`;
-  }
+    return d + '</div>';
+  };
+  const big = rows.filter(r => r.valEx >= 5), small = rows.filter(r => r.valEx < 5);
+  html += big.map(detail).join('');
+  if (small.length) html += `<details><summary class="mut" style="cursor:pointer;margin:6px 0">價值不到 5 崇高的 ${small.length} 種（點開看路線）</summary>${small.map(detail).join('')}</details>`;
   m.innerHTML = html;
+  bindHold(m);
+}
+function bindHold(m) {
   $('#hAdd').onclick = () => {
     const name = $('#hName').value.split('｜')[0].trim();
     const o = OV.items.find(x => x.name === name || x.en === name || (x.en || '').toLowerCase() === name.toLowerCase());
-    const qty = parseFloat($('#hQty').value), cost = parseFloat($('#hCost').value);
-    if (!o) { $('#hMsg').textContent = '找不到這個商品，請從下拉選單選。'; return; }
-    if (!(qty > 0) || !(cost >= 0)) { $('#hMsg').textContent = '請輸入數量和成本。'; return; }
-    HOLD.push({id: o.id, qty, cost, ccy: $('#hCcy').value}); saveHold(); renderHold(m);
+    const qty = parseFloat($('#hQty').value);
+    if (!o) { $('#hMsg').textContent = '找不到這個通貨，請從下拉選單選。'; return; }
+    if (!(qty > 0)) { $('#hMsg').textContent = '請輸入數量。'; return; }
+    const ex = HOLD.find(h => h.id === o.id);
+    if (ex) ex.qty = qty; else HOLD.push({id: o.id, qty});
+    saveHold(); renderHold(m);
   };
   m.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { HOLD.splice(+b.dataset.del, 1); saveHold(); renderHold(m); });
+  m.querySelectorAll('[data-qty]').forEach(inp => inp.onchange = () => {
+    const v = parseFloat(inp.value);
+    if (v > 0) HOLD[+inp.dataset.qty].qty = v; else HOLD.splice(+inp.dataset.qty, 1);
+    saveHold(); renderHold(m);
+  });
   const ex = $('#hExport');
   if (ex) ex.onclick = async () => {
     const link = exportLink();
-    try { await navigator.clipboard.writeText(link); $('#hMsg').textContent = '已複製！在其他電腦或手機貼上這個網址打開，就會帶入同樣的持倉。'; }
+    try { await navigator.clipboard.writeText(link); $('#hMsg').textContent = '已複製！在其他電腦或手機貼上這個網址打開，就會帶入同樣的持有通貨。'; }
     catch (e) { prompt('複製這個網址：', link); }
   };
 }
