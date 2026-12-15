@@ -438,6 +438,12 @@ def latest_ts(con):
     return r[0]
 
 
+def _r(x):
+    if x is None:
+        return None
+    return float("{:.6g}".format(x))
+
+
 def _linreg(ys):
     n = len(ys)
     if n < 3:
@@ -703,7 +709,19 @@ def compute_arbitrage(con, cfg):
             "hourUnits": vg, "volEx": vol_ex,
         })
     spreads.sort(key=lambda s: -s["roundProfitEx"])
-    return {"ts": last, "cycles": cycles[:200], "spreads": spreads[:200]}
+
+    # 最新一小時完整兌換圖（給「我的持倉」找最佳換匯路線用）：[a 索引, b 索引, 1 個 a 換幾個 b, 成交額(崇高)]
+    gids, gidx, graph = [], {}, []
+    for a, b, va, vb in con.execute("SELECT a,b,vol_a,vol_b FROM market WHERE ts=?", (last,)):
+        if not va or not vb or va < 1 or vb < 1:
+            continue
+        for x in (a, b):
+            if x not in gidx:
+                gidx[x] = len(gids)
+                gids.append(x)
+        graph.append([gidx[a], gidx[b], _r(vb / va), round(max(va * px.get(a, 0), vb * px.get(b, 0)))])
+    return {"ts": last, "cycles": cycles[:300], "spreads": spreads[:200],
+            "graphIds": gids, "graph": graph}
 
 
 def get_candles(con, item, tf):
@@ -751,12 +769,6 @@ def get_markets_of(con, item):
 def item_file(item):
     import hashlib
     return hashlib.sha1(item.encode("utf-8")).hexdigest()[:12]
-
-
-def _r(x):
-    if x is None:
-        return None
-    return float("{:.6g}".format(x))
 
 
 def export_site(con, cfg, out_dir):
