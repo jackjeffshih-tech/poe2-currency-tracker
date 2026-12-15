@@ -261,6 +261,7 @@ async function load() {
   $('#status').innerHTML = `${esc(st.league)}｜最新資料：${timeStr(st.latest)}（台灣時間）<br>已收集 ${st.hours} 小時` +
     (behind > 1 ? `，<span style="color:var(--gold)">補抓中，還差約 ${behind} 小時</span>` : '');
   [OV, ARB] = await Promise.all([api('overview'), api('arb')]);
+  importFromHash();
   render();
 }
 
@@ -457,6 +458,34 @@ function advice(o) {
   if (o.trendDay < -5 && o.r2 > 0.5) return ['down', `下跌趨勢（每日約 ${o.trendDay.toFixed(0)}%），考慮換出`];
   return ['mut', '沒有明顯趨勢，盤整中'];
 }
+// 一鍵匯入／匯出持倉：網址 #import=<資料>，資料是 [[英文名或代號, 數量, 每個成本或 null, 計價 E/C/D], ...]
+function b64enc(str) { return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function b64dec(str) { str = str.replace(/-/g, '+').replace(/_/g, '/'); return decodeURIComponent(escape(atob(str))); }
+function importFromHash() {
+  if (!location.hash.startsWith('#import=')) return;
+  let list;
+  try { list = JSON.parse(b64dec(location.hash.slice(8))); } catch (e) { alertHold('匯入連結格式不對。'); return; }
+  const out = [], miss = [];
+  for (const [key, qty, cost, ccy] of list) {
+    const o = OV.items.find(x => x.id === key || x.en === key || x.name === key);
+    if (!o) { miss.push(key); continue; }
+    const c = CCY[ccy] ? ccy : 'E';
+    // 沒給成本 → 用目前市價當成本
+    const unit = cost == null ? o.price / (c === 'E' ? 1 : (OV.items.find(x => x.id === CCY[c].id) || {price: 1}).price) : cost;
+    out.push({id: o.id, qty: +qty, cost: +(+unit).toPrecision(6), ccy: c});
+  }
+  HOLD = out; saveHold();
+  history.replaceState(null, '', location.pathname + location.search);
+  TAB = 'hold';
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.tab === 'hold'));
+  window._holdMsg = `已匯入 ${out.length} 筆持倉` + (miss.length ? `，找不到：${miss.join('、')}（可能上一小時沒有成交）` : '');
+}
+function alertHold(t) { window._holdMsg = t; }
+function exportLink() {
+  const data = HOLD.map(h => [(OV.items.find(x => x.id === h.id) || {}).en || h.id, h.qty, h.cost, h.ccy]);
+  return location.origin + location.pathname + '#import=' + b64enc(JSON.stringify(data));
+}
+
 function renderHold(m) {
   const opts = OV.items.map(o => `<option value="${esc(o.name)}${o.en && o.en !== o.name ? '｜' + esc(o.en) : ''}">`).join('');
   let html = `<p class="hint">輸入你現在持有的通貨與買進成本，網站會算目前損益，並幫你找把它換成<b>${U()}石</b>最划算的路線（右上角切換目標貨幣），
@@ -468,8 +497,10 @@ function renderHold(m) {
       <input id="hCost" type="number" min="0" step="any" placeholder="每個成本" style="width:120px">
       <select id="hCcy">${Object.entries(CCY).map(([k, v]) => `<option value="${k}" ${k === CC ? 'selected' : ''}>${v.name}石</option>`).join('')}</select>
       <button class="btn" id="hAdd">加入持倉</button>
-      <span class="mut" id="hMsg"></span>
+      ${HOLD.length ? '<button class="btn ghost" id="hExport" title="複製連結，到其他電腦或手機打開就會帶入同樣的持倉">複製匯入連結</button>' : ''}
+      <span class="mut" id="hMsg">${esc(window._holdMsg || '')}</span>
     </div>`;
+  window._holdMsg = '';
   if (!HOLD.length) html += '<div class="empty">還沒有持倉，先在上面輸入一筆。例如：神聖石、數量 20、每個成本 150 崇高石。</div>';
   const target = CCY[CC].id;
   let totCost = 0, totNow = 0;
@@ -532,6 +563,12 @@ function renderHold(m) {
     HOLD.push({id: o.id, qty, cost, ccy: $('#hCcy').value}); saveHold(); renderHold(m);
   };
   m.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { HOLD.splice(+b.dataset.del, 1); saveHold(); renderHold(m); });
+  const ex = $('#hExport');
+  if (ex) ex.onclick = async () => {
+    const link = exportLink();
+    try { await navigator.clipboard.writeText(link); $('#hMsg').textContent = '已複製！在其他電腦或手機貼上這個網址打開，就會帶入同樣的持倉。'; }
+    catch (e) { prompt('複製這個網址：', link); }
+  };
 }
 
 // ---------------------------------------------------------------- 詳細 K 線
