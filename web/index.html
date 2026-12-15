@@ -92,6 +92,7 @@
     <button data-tab="arb">三角套利</button>
     <button data-tab="spread">掛單賺價差</button>
     <button data-tab="all">全部商品</button>
+    <button data-tab="lineage">族裔寶石</button>
     <button data-tab="hold">我的持倉</button>
   </nav>
   <div class="ccy" id="ccy" title="計價貨幣">計價：
@@ -217,6 +218,33 @@ function derive(o) {
           chg7d: c7 ? (c7 - 1) * 100 : null, trendDay, r2, score, vol24: o.vol24 / rateNow(), spark: s};
 }
 
+// ---------------------------------------------------------------- 商品分類
+function catOf(o) {
+  const id = o.id;
+  if (o.cat === '族裔寶石') return '族裔寶石';
+  if (/\/Gems?\//.test(id)) return /Uncut/.test(id) ? '未切割寶石' : '其他輔助寶石';
+  if (/SoulCores\/Rune/.test(id)) return '符文';
+  if (/SoulCores\/SoulCore/.test(id)) return '靈魂核心';
+  if (/SoulCores\/Talisman/.test(id)) return '護身符';
+  if (/SoulCores\/Idol/.test(id)) return '神像';
+  if (/SoulCores\//.test(id)) return '其他鑲嵌物';
+  if (/Currency\/Omen/.test(id)) return '預兆';
+  if (/Essence/.test(id)) return '精髓';
+  if (/DistilledEmotion/.test(id)) return '液態情緒';
+  if (/Verisium/.test(id)) return '維里西姆';
+  if (/Conquerors|AbyssalBench/.test(id)) return '征服者／深淵工藝';
+  if (/MapFragments|Pinnacle|Ultimatum|Expedition/.test(id)) return '碎片、鑰匙與日誌';
+  return '通貨';
+}
+let CATF = '全部';
+function catSelect() {
+  const cats = {};
+  OV.items.forEach(o => { const c = catOf(o); cats[c] = (cats[c] || 0) + 1; });
+  return `<select id="catf">${['全部', ...Object.keys(cats).sort()].map(c =>
+    `<option ${c === CATF ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
+}
+function bindCat(m, fn) { const el = m.querySelector('#catf'); if (el) el.onchange = () => { CATF = el.value; fn(m); }; }
+
 function nameCell(o) {
   const img = o.icon ? `<img src="${esc(o.icon)}" loading="lazy" alt="">` : '<span style="width:26px"></span>';
   const sub = o.en && o.en !== o.name ? `<small>${esc(o.en)}</small>` : '';
@@ -253,6 +281,7 @@ function render() {
   else if (TAB === 'arb') renderArb(m);
   else if (TAB === 'spread') renderSpread(m);
   else if (TAB === 'hold') renderHold(m);
+  else if (TAB === 'lineage') renderAll(m, '族裔寶石');
   else renderAll(m);
 }
 
@@ -274,20 +303,26 @@ function head(key) {
 }
 
 function renderInvest(m) {
-  let rows = OV.items.filter(o => o.liquid && o.id !== CCY[CC].id).map(derive).filter(o => o.score > 0);
+  let rows = OV.items.filter(o => o.liquid && o.id !== CCY[CC].id && (CATF === '全部' || catOf(o) === CATF)).map(derive).filter(o => o.score > 0);
   rows = sortRows(rows, 'invest').slice(0, 60);
-  m.innerHTML = `<p class="hint">挑出 24 小時成交額夠大、近 48 小時穩定上漲的商品。投資分數 ＝ 每日趨勢 × 趨勢穩定度(R²)，再加上黃金交叉、成交量放大的加分。分數高代表「漲得穩又有人在買」，但不保證會繼續漲。</p>
+  m.innerHTML = `<div class="toolbar">分類：${catSelect()}</div><p class="hint">挑出 24 小時成交額夠大、近 48 小時穩定上漲的商品。投資分數 ＝ 每日趨勢 × 趨勢穩定度(R²)，再加上黃金交叉、成交量放大的加分。分數高代表「漲得穩又有人在買」，但不保證會繼續漲。</p>
     <table><thead>${head('invest')}</thead><tbody>${tableRows(rows, 'invest')}</tbody></table>`;
+  bindCat(m, renderInvest);
 }
-function renderAll(m) {
+function renderAll(m, fixedCat) {
   const q = (window._q || '').trim().toLowerCase();
-  let rows = OV.items.filter(o => !q || o.name.toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q)).map(derive);
+  const cf = fixedCat || CATF;
+  let rows = OV.items.filter(o => (cf === '全部' || catOf(o) === cf) &&
+    (!q || o.name.toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q))).map(derive);
   rows = sortRows(rows, 'all');
   m.innerHTML = `<div class="toolbar"><input type="search" id="q" placeholder="搜尋商品（中文或英文）" value="${esc(window._q || '')}">
+    ${fixedCat ? '' : '分類：' + catSelect()}
     <span class="mut">共 ${rows.length} 項，點任一列看 K 線</span></div>
+    ${fixedCat === '族裔寶石' ? '<p class="hint">族裔寶石（Lineage Support Gems）：在官方通貨交易所交易的特殊輔助寶石。點任一列看 K 線，點欄位標題可排序。</p>' : ''}
     <table><thead>${head('all')}</thead><tbody>${tableRows(rows.slice(0, 400), 'all')}</tbody></table>`;
   const inp = $('#q'); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
-  inp.oninput = () => { window._q = inp.value; renderAll(m); };
+  inp.oninput = () => { window._q = inp.value; renderAll(m, fixedCat); };
+  if (!fixedCat) bindCat(m, renderAll);
 }
 // ---------------------------------------------------------------- 三角套利整數掛單
 // 交易所只能整數交易：每一步「付 X 個、換 Y 個」都要是整數。

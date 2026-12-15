@@ -43,7 +43,10 @@ EXALT = "Metadata/Items/Currency/CurrencyAddModToRare"
 DIVINE = "Metadata/Items/Currency/CurrencyModValues"
 CHAOS = "Metadata/Items/Currency/CurrencyRerollRare"
 ANCHORS = [EXALT, DIVINE, CHAOS]
-MODEL_VERSION = "3"  # 價格計算方式改版時遞增，會自動用已存的原始資料重算 K 線
+MODEL_VERSION = "3"
+NAMES_VERSION = "2"  # 名稱來源有更新時遞增，會重抓全部商品名稱
+EE2_NAMES = ("https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/master/"
+             "renderer/public/data/cmn-Hant/items.ndjson")  # 價格計算方式改版時遞增，會自動用已存的原始資料重算 K 線
 
 DEFAULT_CONFIG = {
     "league": "Conquerors of Wraeclast",
@@ -347,12 +350,25 @@ def collector_loop(cfg, stop_event):
 
 
 # ----------------------------------------------------------------- 商品名稱（英文 + 繁中 + 圖示）
+def _icon_path(url):
+    """官方圖示網址裡有一段 base64，解開後是遊戲內的美術路徑（例如 .../Lineage/VoranasSiege）"""
+    import base64
+    try:
+        seg = url.split("/gen/image/", 1)[1].split("/", 1)[0]
+        seg += "=" * (-len(seg) % 4)
+        return base64.urlsafe_b64decode(seg).decode("utf-8", "ignore")
+    except Exception:
+        return ""
+
+
 def refresh_names(con):
     new_ids = [r[0] for r in con.execute(
         "SELECT DISTINCT item FROM candle WHERE item NOT IN (SELECT id FROM item)")]
     retry = time.time() - float(state_get(con, "names_try", 0) or 0) > 24 * 3600
     ids = new_ids
-    if retry:
+    if state_get(con, "names_version") != NAMES_VERSION:
+        ids = [r[0] for r in con.execute("SELECT DISTINCT item FROM candle")]
+    elif retry:
         ids = [r[0] for r in con.execute(
             "SELECT DISTINCT item FROM candle WHERE item NOT IN "
             "(SELECT id FROM item WHERE zh IS NOT NULL AND zh<>'')")]
@@ -360,6 +376,7 @@ def refresh_names(con):
         return
     with _write_lock:
         state_set(con, "names_try", int(time.time()))
+        state_set(con, "names_version", NAMES_VERSION)
         con.commit()
     log("更新商品名稱：{} 個".format(len(ids)))
     en_by_id = {}
@@ -383,6 +400,18 @@ def refresh_names(con):
             log("交易靜態資料下載失敗 {}：{}".format(url, e))
     en_to_trade = {v[0]: k for k, v in trade_en.items() if v[0]}
 
+    # 備援：Exiled Exchange 2 的繁中物品資料（含技能/族裔寶石的中文名與圖示）
+    ee2 = {}
+    try:
+        for line in http_get(EE2_NAMES, 120).decode("utf-8").splitlines():
+            if not line.strip():
+                continue
+            d = json.loads(line)
+            if d.get("refName") and d.get("name"):
+                ee2.setdefault(d["refName"], (d["name"], d.get("icon"), d.get("namespace")))
+    except Exception as e:
+        log("繁中物品資料下載失敗：{}".format(e))
+
     rows = []
     for i in ids:
         en = en_by_id.get(i) or i.rsplit("/", 1)[-1]
@@ -396,6 +425,12 @@ def refresh_names(con):
                 cat = trade_zh[tid][2] or cat
         if icon and icon.startswith("/"):
             icon = "https://web.poecdn.com" + icon
+        if en in ee2:
+            e_zh, e_icon, _ = ee2[en]
+            zh = zh or e_zh
+            icon = icon or e_icon
+        if icon and "/Lineage/" in _icon_path(icon):
+            cat = "族裔寶石"
         rows.append((i, en, zh, icon, cat))
     with _write_lock:
         con.executemany("INSERT OR REPLACE INTO item VALUES (?,?,?,?,?)", rows)
@@ -535,6 +570,7 @@ def compute_overview(con, cfg):
             "id": item,
             "name": display_name(names, item),
             "en": (names.get(item) or {}).get("en"),
+            "cat": (names.get(item) or {}).get("cat"),
             "icon": (names.get(item) or {}).get("icon"),
             "price": price,
             "chg1h": chg(1), "chg24h": chg(24), "chg7d": chg(24 * 7),
