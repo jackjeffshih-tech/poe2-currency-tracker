@@ -133,7 +133,8 @@ function aggregate(candles, tf) {
 
 const fmt = (x, d) => x == null || !isFinite(x) ? '–' :
   (Math.abs(x) >= 1000 ? x.toLocaleString('zh-TW', {maximumFractionDigits: 0}) :
-   x.toLocaleString('zh-TW', {maximumFractionDigits: d ?? (Math.abs(x) < 1 ? 4 : 2)}));
+   Math.abs(x) < 1 && x !== 0 ? x.toLocaleString('zh-TW', {maximumSignificantDigits: 3}) :
+   x.toLocaleString('zh-TW', {maximumFractionDigits: d ?? 2}));
 const pct = x => x == null || !isFinite(x) ? '<span class="mut">–</span>' :
   `<span class="${x >= 0 ? 'up' : 'down'}">${x >= 0 ? '+' : ''}${x.toFixed(1)}%</span>`;
 const timeStr = t => t ? new Date(t * 1000).toLocaleString('zh-TW', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : '–';
@@ -219,16 +220,17 @@ function renderAll(m) {
 }
 function renderArb(m) {
   const cs = ARB.cycles || [];
-  m.innerHTML = `<p class="hint">三角套利：用成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。資料是上一個完整小時的成交均價，實際掛單價會變動，「已持續」越多小時代表價差越穩定、越可能真的做得到。每段交易對成交額至少 ${fmt(100)} 崇高才列入。</p>` +
+  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。「已持續」越多小時越可能真的做得到。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
     (cs.length ? `<div class="cards">${cs.slice(0, 60).map(c => `<div class="card">
       <h3>${c.path.map(esc).join(' → ')} → ${esc(c.path[0])}</h3>
-      <div><span class="big">+${c.profitPct.toFixed(2)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span></div>
-      <ol>${c.legs.map(l => `<li>1 <b>${esc(l.from)}</b> 換 <b>${fmt(l.rate, 4)}</b> ${esc(l.to)}</li>`).join('')}</ol>
+      <div><span class="big">+${c.profitPct.toFixed(1)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span>${c.suspect ? '<span class="tag d">疑似異常</span>' : ''}</div>
+      <div class="mut" style="font-size:13px">估計每小時可賺 <b style="color:var(--gold)">${fmt(c.estProfitEx, 0)}</b> 崇高（最小一段成交額 ${fmt(c.minLegVolEx, 0)}）</div>
+      <ol>${c.legs.map(l => `<li>1 <b>${esc(l.from)}</b> 換 <b>${fmt(l.rate, 4)}</b> ${esc(l.to)}　<span class="mut">成交 ${fmt(l.volEx, 0)} 崇高</span></li>`).join('')}</ol>
     </div>`).join('')}</div>` : '<div class="empty">這一小時沒有超過門檻的三角套利。</div>');
 }
 function renderSpread(m) {
   const ss = ARB.spreads || [];
-  m.innerHTML = `<p class="hint">買賣價差：同一個交易對在這一小時內成交比例的最低到最高範圍。價差大、成交額又高的市場，適合掛「低買單＋高賣單」賺差價。</p>
+  m.innerHTML = `<p class="hint">買賣價差：同一個交易對在這一小時內成交比例的最低到最高範圍（已排除偏離均價 2 倍以上的怪成交）。價差大、成交額又高的市場，適合掛「低買單＋高賣單」賺差價。</p>
     <table><thead><tr><th class="l">交易對</th><th>均價（1 個前者＝？後者）</th><th>低</th><th>高</th><th>價差</th><th>成交額(崇高)</th></tr></thead><tbody>` +
     ss.slice(0, 150).map(s => `<tr class="row" data-id="${esc(s.ids[0] === 'Metadata/Items/Currency/CurrencyAddModToRare' ? s.ids[1] : s.ids[0])}">
       <td class="l">${esc(s.a)} ⇄ ${esc(s.b)}</td><td>${fmt(s.mid, 4)}</td><td>${fmt(s.low, 4)}</td><td>${fmt(s.high, 4)}</td>

@@ -24,6 +24,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import urllib.error
 import urllib.request
 import webbrowser
 from datetime import datetime, timezone
@@ -42,6 +43,7 @@ EXALT = "Metadata/Items/Currency/CurrencyAddModToRare"
 DIVINE = "Metadata/Items/Currency/CurrencyModValues"
 CHAOS = "Metadata/Items/Currency/CurrencyRerollRare"
 ANCHORS = [EXALT, DIVINE, CHAOS]
+MODEL_VERSION = "2"  # 價格計算方式改版時遞增，會自動用已存的原始資料重算 K 線
 
 DEFAULT_CONFIG = {
     "league": "Conquerors of Wraeclast",
@@ -180,7 +182,7 @@ def compute_hour_prices(rows):
             p = vo / vx * pa
             w = vo * pa
             implied = [q for q in (_ratio_price(lo_, lx, pa), _ratio_price(ho, hx, pa)) if q]
-            out.append((p, w, implied))
+            out.append((p, w, implied, other))
         return out
 
     result = {}
@@ -189,11 +191,15 @@ def compute_hour_prices(rows):
         rs = routes_for(x)
         if not rs:
             return False
-        wsum = sum(w for _, w, _ in rs)
+        wsum = sum(r_[1] for r_ in rs)
         if wsum <= 0:
             return False
-        p = sum(pp * w for pp, w, _ in rs) / wsum
-        imps = [q for _, _, im in rs for q in im if p / 3 <= q <= p * 3]
+        # 優先用跟崇高石直接交易的市場（最主要的計價貨幣）；
+        # 沒有或量太小時，才用成交額最大的那條換算路線，避免冷門市場的怪價格把均價拉歪
+        direct = [r_ for r_ in rs if r_[3] == EXALT and r_[1] >= 20]
+        best = direct[0] if direct else max(rs, key=lambda r_: r_[1])
+        p = best[0]
+        imps = [q for r_ in rs for q in r_[2] if p / 2 <= q <= p * 2]
         hi = max(imps + [p])
         lo = min(imps + [p])
         result[x] = (p, hi, lo, wsum)
@@ -277,6 +283,15 @@ def collect_until_current(con, cfg, stop_event=None, max_seconds=None):
         try:
             data = http_json(API.format(nid))
             fails = 0
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                break  # 這一小時官方還沒出資料，已追到最新
+            fails += 1
+            log("抓取失敗 {}：{}（稍後重試）".format(nid, e))
+            if max_seconds and fails >= 5:
+                break
+            time.sleep(30)
+            continue
         except Exception as e:
             fails += 1
             log("抓取失敗 {}：{}（稍後重試）".format(nid, e))
@@ -304,6 +319,7 @@ def collect_until_current(con, cfg, stop_event=None, max_seconds=None):
 
 def collector_loop(cfg, stop_event):
     con = db_connect()
+    ensure_model(con)
     last_names = 0
     while not stop_event.is_set():
         try:
@@ -535,6 +551,14 @@ def _edges_for_hour(con, ts, min_leg_ex, px):
     return edges
 
 
+def _edge_volumes(con, ts, px):
+    vols = {}
+    for a, b, va, vb in con.execute("SELECT a,b,vol_a,vol_b FROM market WHERE ts=?", (ts,)):
+        v = max((va or 0) * px.get(a, 0), (vb or 0) * px.get(b, 0))
+        vols[(a, b)] = vols[(b, a)] = v
+    return vols
+
+
 def _prices_at(con, ts):
     return {i: c for i, c in con.execute("SELECT item, c FROM candle WHERE ts=?", (ts,))}
 
@@ -552,6 +576,7 @@ def compute_arbitrage(con, cfg):
     for t in hours:
         edge_sets[t] = _edges_for_hour(con, t, min_leg, _prices_at(con, t))
     edges = edge_sets[last]
+    edge_vol = _edge_volumes(con, last, _prices_at(con, last))
 
     adj = {}
     for (a, b) in edges:
@@ -595,15 +620,20 @@ def compute_arbitrage(con, cfg):
                 legs = []
                 for x, y in zip(path, path[1:] + path[:1]):
                     legs.append({"from": display_name(names, x), "to": display_name(names, y),
-                                 "rate": edges[(x, y)]})
+                                 "rate": edges[(x, y)], "volEx": edge_vol[(x, y)]})
+                min_vol = min(l["volEx"] for l in legs)
                 cycles.append({
                     "path": [display_name(names, x) for x in path],
                     "ids": list(path),
                     "profitPct": (prof - 1) * 100,
                     "persistHours": persist,
+                    "minLegVolEx": min_vol,
+                    # 估計每小時可賺：利潤率 × 最小那段的成交額（不可能比市場實際成交量更多）
+                    "estProfitEx": (prof - 1) * min_vol,
+                    "suspect": (prof - 1) > 0.5,
                     "legs": legs,
                 })
-    cycles.sort(key=lambda c: (-min(c["persistHours"], 3), -c["profitPct"]))
+    cycles.sort(key=lambda c: (c["suspect"], -min(c["persistHours"], 3), -c["estProfitEx"]))
 
     # 單一市場的小時內價差（掛單低買高賣空間）
     px = _prices_at(con, last)
@@ -611,7 +641,7 @@ def compute_arbitrage(con, cfg):
     for a, b, va, vb, loa, lob, hia, hib in con.execute(
         "SELECT a,b,vol_a,vol_b,lo_a,lo_b,hi_a,hi_b FROM market WHERE ts=?", (last,)
     ):
-        if not va or not vb or va <= 0 or vb <= 0:
+        if not va or not vb or va < 20 or vb < 20:
             continue
         vol_ex = max(va * px.get(a, 0), vb * px.get(b, 0))
         if vol_ex < cfg["spread_min_volume_ex"]:
@@ -622,7 +652,7 @@ def compute_arbitrage(con, cfg):
             # 比例是整數（例如 1:1、3:2），數字太小時精度不夠，略過
             if ra and rb and ra > 0 and rb > 0 and max(ra, rb) >= 10:
                 q = rb / ra
-                if mid / 3 <= q <= mid * 3:
+                if mid / 2 <= q <= mid * 2:
                     qs.append(q)
         if len(qs) < 2:
             continue
@@ -732,6 +762,24 @@ def export_site(con, cfg, out_dir):
     log("網站輸出完成：{} 個商品 -> {}".format(len(ov["items"]), out_dir))
 
 
+def rebuild_candles(con):
+    ts_list = [r[0] for r in con.execute("SELECT DISTINCT ts FROM market ORDER BY ts")]
+    for t in ts_list:
+        with _write_lock:
+            build_candles_for_hour(con, t)
+            con.commit()
+    with _write_lock:
+        state_set(con, "model_version", MODEL_VERSION)
+        con.commit()
+    log("K 線重算完成：{} 小時".format(len(ts_list)))
+
+
+def ensure_model(con):
+    if state_get(con, "model_version") != MODEL_VERSION:
+        log("計算方式有更新，重算 K 線")
+        rebuild_candles(con)
+
+
 def prune_markets(con, keep_days):
     """原始交易對資料只留最近幾天（K 線另外存，不受影響），讓資料庫保持小。"""
     last = latest_ts(con)
@@ -824,6 +872,7 @@ def main():
         # GitHub Actions 用：補抓（有時間上限）→ 更新名稱 → 清舊原始資料 → 輸出靜態網站
         out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "site")
         con = db_connect()
+        ensure_model(con)
         n = collect_until_current(con, cfg, max_seconds=int(cfg.get("build_max_minutes", 40)) * 60)
         try:
             refresh_names(con)
@@ -834,13 +883,7 @@ def main():
         export_site(con, cfg, out)
         log("完成，新增 {} 小時".format(n))
     elif cmd == "rebuild":
-        con = db_connect()
-        ts_list = [r[0] for r in con.execute("SELECT ts FROM hour_done ORDER BY ts")]
-        for t in ts_list:
-            with _write_lock:
-                build_candles_for_hour(con, t)
-                con.commit()
-        log("重算完成：{} 小時".format(len(ts_list)))
+        rebuild_candles(db_connect())
     elif cmd == "serve":
         serve(cfg, cfg.get("open_browser", True))
     elif cmd == "run":
