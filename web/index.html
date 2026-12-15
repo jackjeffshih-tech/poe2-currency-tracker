@@ -6,14 +6,14 @@
 <title>POE2 通貨行情</title>
 <style>
   :root {
-    --bg: #14110f; --panel: #1d1916; --line: #342c25; --text: #e8ddd0; --muted: #9b8c7c;
-    --gold: #d6a85c; --up: #3fbf7f; --down: #e5534b; --accent: #c98b3a;
+    --bg: #f6f4f0; --panel: #ffffff; --line: #e3ddd3; --text: #2b2520; --muted: #7a6f63;
+    --gold: #a8701f; --up: #12945a; --down: #d23b33; --accent: #a8701f;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 14px/1.5 "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; }
   header { display: flex; align-items: center; gap: 16px; padding: 12px 20px;
-           border-bottom: 1px solid var(--line); background: #191512; position: sticky; top: 0; z-index: 5; }
+           border-bottom: 1px solid var(--line); background: #fbfaf7; position: sticky; top: 0; z-index: 5; }
   header h1 { font-size: 18px; margin: 0; color: var(--gold); letter-spacing: 1px; white-space: nowrap; }
   header { flex-wrap: wrap; }
   #status { color: var(--muted); font-size: 12px; margin-left: auto; text-align: right; }
@@ -24,7 +24,7 @@
   .ccy { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; margin-left: 12px; }
   .ccy button { background: var(--panel); border: 1px solid var(--line); color: var(--muted); padding: 4px 10px;
                 border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
-  .ccy button.on { color: #1d1916; background: var(--gold); border-color: var(--gold); }
+  .ccy button.on { color: #ffffff; background: var(--gold); border-color: var(--gold); }
   main { padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
   .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
   .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
@@ -34,24 +34,24 @@
   label.chk { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
   table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; }
   th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
-  th { color: var(--muted); font-weight: normal; font-size: 12px; cursor: pointer; user-select: none; background: #1a1613; }
+  th { color: var(--muted); font-weight: normal; font-size: 12px; cursor: pointer; user-select: none; background: #f3efe8; }
   th:first-child, td:first-child, td.l, th.l { text-align: left; }
   tr.row { cursor: pointer; }
-  tr.row:hover td { background: #26201b; }
+  tr.row:hover td { background: #f8f1e4; }
   .up { color: var(--up); } .down { color: var(--down); } .mut { color: var(--muted); }
   .name { display: flex; gap: 8px; align-items: center; }
   .name img { width: 26px; height: 26px; object-fit: contain; }
   .name small { color: var(--muted); display: block; font-size: 11px; }
   .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; margin-left: 4px; }
-  .tag.g { background: #1f3b2b; color: var(--up); } .tag.d { background: #43211f; color: var(--down); }
-  .tag.v { background: #3b301c; color: var(--gold); }
+  .tag.g { background: #e2f4ea; color: var(--up); } .tag.d { background: #fbe5e3; color: var(--down); }
+  .tag.v { background: #f6ebd6; color: var(--gold); }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
   .card h3 { margin: 0 0 6px; font-size: 15px; }
   .card .big { font-size: 22px; color: var(--up); font-weight: bold; }
   .card ol { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; }
   .card ol b { color: var(--text); font-weight: normal; }
-  #detail { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 10; }
+  #detail { position: fixed; inset: 0; background: rgba(40,30,20,.35); display: none; z-index: 10; }
   #detail .box { position: absolute; inset: 4% 5%; background: var(--panel); border: 1px solid var(--line);
                  border-radius: 10px; padding: 16px; display: flex; flex-direction: column; }
   #detail .top { display: flex; align-items: center; gap: 12px; }
@@ -96,7 +96,7 @@
     </div>
     <button class="close" onclick="closeDetail()">關閉 ✕</button>
   </div>
-  <div class="legend">K 線：開＝上一小時收盤，收＝本小時成交均價，高低＝本小時成交比例範圍。<span style="color:#f2c14e">━ MA6</span>　<span style="color:#6ea8fe">━ MA24</span>　下方柱狀＝每小時成交額（依目前計價貨幣）</div>
+  <div class="legend">K 線：開＝上一小時收盤，收＝本小時成交均價，高低＝本小時成交比例範圍。<span style="color:#d9930d">━ MA6</span>　<span style="color:#3b7ddd">━ MA24</span>　下方柱狀＝每小時成交額（依目前計價貨幣）</div>
   <div id="chart"></div>
   <div id="vchart"></div>
   <div id="mk"></div>
@@ -158,7 +158,7 @@ function spark(arr) {
   if (!arr || arr.length < 2) return '';
   const w = 90, h = 24, mn = Math.min(...arr), mx = Math.max(...arr), r = mx - mn || 1;
   const pts = arr.map((v, i) => `${(i / (arr.length - 1) * w).toFixed(1)},${(h - (v - mn) / r * h).toFixed(1)}`).join(' ');
-  const col = arr[arr.length - 1] >= arr[0] ? '#3fbf7f' : '#e5534b';
+  const col = arr[arr.length - 1] >= arr[0] ? '#12945a' : '#d23b33';
   return `<svg width="${w}" height="${h}"><polyline fill="none" stroke="${col}" stroke-width="1.4" points="${pts}"/></svg>`;
 }
 // ---------------------------------------------------------------- 計價貨幣（E 崇高 / C 混沌 / D 神聖）
@@ -341,8 +341,8 @@ function drawChart(candles) {
   const div = 1;
   const base = {
     autoSize: true,
-    layout: {background: {color: '#1d1916'}, textColor: '#9b8c7c'},
-    grid: {vertLines: {color: '#2a231e'}, horzLines: {color: '#2a231e'}},
+    layout: {background: {color: '#ffffff'}, textColor: '#7a6f63'},
+    grid: {vertLines: {color: '#f1ece4'}, horzLines: {color: '#f1ece4'}},
     timeScale: {timeVisible: true, secondsVisible: false},
     localization: {locale: 'zh-TW', priceFormatter: p => fmt(p)},
     rightPriceScale: {minimumWidth: 80},
@@ -351,11 +351,11 @@ function drawChart(candles) {
   vchart = LightweightCharts.createChart(vel, {...base, rightPriceScale: {...base.rightPriceScale, scaleMargins: {top: 0.1, bottom: 0}},
     timeScale: {...base.timeScale, visible: false}});
   const off = -new Date().getTimezoneOffset() * 60; // 以本地時間顯示
-  const cs = chart.addCandlestickSeries({upColor: '#3fbf7f', downColor: '#e5534b', borderVisible: false,
-    wickUpColor: '#3fbf7f', wickDownColor: '#e5534b'});
+  const cs = chart.addCandlestickSeries({upColor: '#12945a', downColor: '#d23b33', borderVisible: false,
+    wickUpColor: '#12945a', wickDownColor: '#d23b33'});
   const data = candles.map(c => ({time: c.t + off, open: c.o / div, high: c.h / div, low: c.l / div, close: c.c / div}));
   cs.setData(data);
-  const vol = vchart.addHistogramSeries({priceFormat: {type: 'volume'}, color: '#7a5f3d'});
+  const vol = vchart.addHistogramSeries({priceFormat: {type: 'volume'}, color: '#d8c2a0'});
   vol.setData(candles.map(c => ({time: c.t + off, value: c.v})));
   const ma = (n, color) => {
     const s = chart.addLineSeries({color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false});
@@ -366,7 +366,7 @@ function drawChart(candles) {
     }
     s.setData(out);
   };
-  ma(6, '#f2c14e'); ma(24, '#6ea8fe');
+  ma(6, '#d9930d'); ma(24, '#3b7ddd');
   chart.timeScale().fitContent();
   // 兩張圖同步捲動、縮放
   let syncing = false;
