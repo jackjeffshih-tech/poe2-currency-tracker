@@ -114,12 +114,17 @@ async function api(kind, item) {
   if (STATIC === null) {
     try { STATIC = (await fetch('data/status.json', {cache: 'no-store'})).ok; } catch (e) { STATIC = false; }
   }
-  const bust = '?v=' + Math.floor(Date.now() / 600000);
+  const bust = '?v=' + (window._built || Math.floor(Date.now() / 600000));
   if (!STATIC) {
     if (kind === 'candles') return (await fetch(`/api/candles?item=${encodeURIComponent(item)}&tf=1h`)).json();
     return (await fetch('/api/' + kind)).json();
   }
-  if (kind === 'status') return (await fetch('data/status.json' + bust)).json();
+  if (kind === 'status') {
+    // status.json 不快取；其他檔案用網站建置時間當版本號，網站一更新就會抓新的
+    const st = await (await fetch('data/status.json?t=' + Date.now(), {cache: 'no-store'})).json();
+    window._built = st.built;
+    return st;
+  }
   if (kind === 'overview') return (await fetch('data/overview.json' + bust)).json();
   if (kind === 'arb') return (await fetch('data/arb.json' + bust)).json();
   const o = OV.items.find(x => x.id === item);
