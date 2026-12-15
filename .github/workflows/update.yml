@@ -1,0 +1,56 @@
+name: 每小時更新行情
+
+on:
+  schedule:
+    - cron: "10 * * * *"   # 每小時第 10 分（UTC），官方上一小時資料已出來
+  workflow_dispatch:        # 也可以在 Actions 頁面手動按「Run workflow」
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 資料庫存在 Actions 快取裡；就算快取遺失，程式也會從官方 API 重新補抓
+      - name: 取回資料庫
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: cxdb-${{ github.run_id }}
+          restore-keys: cxdb-
+
+      - name: 抓資料並產生網站
+        run: python cx.py build site
+
+      - name: 保存資料庫
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: cxdb-${{ github.run_id }}
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

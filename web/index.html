@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>POE2 通貨行情</title>
+<style>
+  :root {
+    --bg: #14110f; --panel: #1d1916; --line: #342c25; --text: #e8ddd0; --muted: #9b8c7c;
+    --gold: #d6a85c; --up: #3fbf7f; --down: #e5534b; --accent: #c98b3a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px;
+           border-bottom: 1px solid var(--line); background: #191512; position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 18px; margin: 0; color: var(--gold); letter-spacing: 1px; }
+  #status { color: var(--muted); font-size: 12px; margin-left: auto; text-align: right; }
+  nav { display: flex; gap: 4px; }
+  nav button { background: none; border: 1px solid transparent; color: var(--muted); padding: 6px 14px;
+               border-radius: 6px; cursor: pointer; font: inherit; }
+  nav button.on { color: var(--text); border-color: var(--line); background: var(--panel); }
+  main { padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  input[type=search], select { background: var(--panel); border: 1px solid var(--line); color: var(--text);
+               padding: 6px 10px; border-radius: 6px; font: inherit; }
+  input[type=search] { width: 240px; }
+  label.chk { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { color: var(--muted); font-weight: normal; font-size: 12px; cursor: pointer; user-select: none; background: #1a1613; }
+  th:first-child, td:first-child, td.l, th.l { text-align: left; }
+  tr.row { cursor: pointer; }
+  tr.row:hover td { background: #26201b; }
+  .up { color: var(--up); } .down { color: var(--down); } .mut { color: var(--muted); }
+  .name { display: flex; gap: 8px; align-items: center; }
+  .name img { width: 26px; height: 26px; object-fit: contain; }
+  .name small { color: var(--muted); display: block; font-size: 11px; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; margin-left: 4px; }
+  .tag.g { background: #1f3b2b; color: var(--up); } .tag.d { background: #43211f; color: var(--down); }
+  .tag.v { background: #3b301c; color: var(--gold); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; }
+  .card .big { font-size: 22px; color: var(--up); font-weight: bold; }
+  .card ol { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; }
+  .card ol b { color: var(--text); font-weight: normal; }
+  #detail { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 10; }
+  #detail .box { position: absolute; inset: 4% 5%; background: var(--panel); border: 1px solid var(--line);
+                 border-radius: 10px; padding: 16px; display: flex; flex-direction: column; }
+  #detail .top { display: flex; align-items: center; gap: 12px; }
+  #detail .top h2 { margin: 0; font-size: 20px; }
+  #detail .close { margin-left: auto; background: none; border: 1px solid var(--line); color: var(--text);
+                   border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+  #chart { flex: 1; min-height: 300px; margin-top: 10px; }
+  #mk { max-height: 180px; overflow: auto; margin-top: 10px; }
+  .tf button { background: var(--bg); border: 1px solid var(--line); color: var(--muted); padding: 3px 10px;
+               border-radius: 5px; cursor: pointer; }
+  .tf button.on { color: var(--text); border-color: var(--accent); }
+  .legend { font-size: 12px; color: var(--muted); }
+  footer { color: var(--muted); font-size: 11px; text-align: center; padding: 20px; }
+  footer a { color: var(--muted); }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>POE2 通貨行情</h1>
+  <nav>
+    <button data-tab="invest" class="on">投資排行</button>
+    <button data-tab="arb">三角套利</button>
+    <button data-tab="spread">買賣價差</button>
+    <button data-tab="all">全部商品</button>
+  </nav>
+  <div id="status">載入中…</div>
+</header>
+<main id="main"></main>
+<div id="detail"><div class="box">
+  <div class="top">
+    <img id="dIcon" width="40" height="40" alt="">
+    <div><h2 id="dName"></h2><div class="legend" id="dSub"></div></div>
+    <div class="tf" id="tf">
+      <button data-tf="1h" class="on">1 小時</button>
+      <button data-tf="4h">4 小時</button>
+      <button data-tf="1d">1 天</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="inDiv">以神聖石計價</label>
+    <button class="close" onclick="closeDetail()">關閉 ✕</button>
+  </div>
+  <div class="legend">K 線：開＝上一小時收盤，收＝本小時成交均價，高低＝本小時成交比例範圍。<span style="color:#f2c14e">━ MA6</span>　<span style="color:#6ea8fe">━ MA24</span>　柱狀＝成交額（崇高石）</div>
+  <div id="chart"></div>
+  <div id="mk"></div>
+</div></div>
+<footer>資料來源：Grinding Gear Games 官方通貨交易所 API（每小時歷史資料，約延遲 1 小時）。本工具非官方產品。
+  圖表：<a href="https://www.tradingview.com/" target="_blank">TradingView Lightweight Charts™</a></footer>
+
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+let OV = null, ARB = null, TAB = 'invest', SORT = {invest: ['score', -1], all: ['vol24', -1]};
+let CUR = null, TF = '1h', chart = null, STATIC = null;
+
+// 兩種模式：本機版（cx.py 提供 /api）或網站版（GitHub Pages 的 data/*.json）
+async function api(kind, item) {
+  if (STATIC === null) {
+    try { STATIC = (await fetch('data/status.json', {cache: 'no-store'})).ok; } catch (e) { STATIC = false; }
+  }
+  const bust = '?v=' + Math.floor(Date.now() / 600000);
+  if (!STATIC) {
+    if (kind === 'candles') return (await fetch(`/api/candles?item=${encodeURIComponent(item)}&tf=1h`)).json();
+    return (await fetch('/api/' + kind)).json();
+  }
+  if (kind === 'status') return (await fetch('data/status.json' + bust)).json();
+  if (kind === 'overview') return (await fetch('data/overview.json' + bust)).json();
+  if (kind === 'arb') return (await fetch('data/arb.json' + bust)).json();
+  const o = OV.items.find(x => x.id === item);
+  const d = await (await fetch(`data/items/${o.f}.json${bust}`)).json();
+  d.candles = d.candles.map(([t, o_, h, l, c, v]) => ({t, o: o_, h, l, c, v}));
+  return d;
+}
+function aggregate(candles, tf) {
+  const step = {'1h': 1, '4h': 4, '1d': 24}[tf] * 3600;
+  if (step === 3600) return candles;
+  const out = [];
+  for (const k of candles) {
+    const b = k.t - k.t % step, cur = out[out.length - 1];
+    if (!cur || cur.t !== b) out.push({...k, t: b});
+    else { cur.h = Math.max(cur.h, k.h); cur.l = Math.min(cur.l, k.l); cur.c = k.c; cur.v += k.v; }
+  }
+  return out;
+}
+
+const fmt = (x, d) => x == null || !isFinite(x) ? '–' :
+  (Math.abs(x) >= 1000 ? x.toLocaleString('zh-TW', {maximumFractionDigits: 0}) :
+   x.toLocaleString('zh-TW', {maximumFractionDigits: d ?? (Math.abs(x) < 1 ? 4 : 2)}));
+const pct = x => x == null || !isFinite(x) ? '<span class="mut">–</span>' :
+  `<span class="${x >= 0 ? 'up' : 'down'}">${x >= 0 ? '+' : ''}${x.toFixed(1)}%</span>`;
+const timeStr = t => t ? new Date(t * 1000).toLocaleString('zh-TW', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : '–';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function spark(arr) {
+  if (!arr || arr.length < 2) return '';
+  const w = 90, h = 24, mn = Math.min(...arr), mx = Math.max(...arr), r = mx - mn || 1;
+  const pts = arr.map((v, i) => `${(i / (arr.length - 1) * w).toFixed(1)},${(h - (v - mn) / r * h).toFixed(1)}`).join(' ');
+  const col = arr[arr.length - 1] >= arr[0] ? '#3fbf7f' : '#e5534b';
+  return `<svg width="${w}" height="${h}"><polyline fill="none" stroke="${col}" stroke-width="1.4" points="${pts}"/></svg>`;
+}
+function nameCell(o) {
+  const img = o.icon ? `<img src="${esc(o.icon)}" loading="lazy" alt="">` : '<span style="width:26px"></span>';
+  const sub = o.en && o.en !== o.name ? `<small>${esc(o.en)}</small>` : '';
+  return `<div class="name">${img}<div>${esc(o.name)}${sub}</div></div>`;
+}
+function priceCell(o) {
+  const ex = `${fmt(o.price)} 崇高`;
+  return o.priceDiv != null && o.priceDiv >= 0.05 ? `${ex}<br><span class="mut">${fmt(o.priceDiv, 3)} 神聖</span>` : ex;
+}
+
+async function load() {
+  const st = await api('status');
+  const behind = st.nextId ? Math.max(0, Math.floor((Date.now() / 1000 - st.nextId) / 3600) - 1) : null;
+  $('#status').innerHTML = `${esc(st.league)}｜最新資料：${timeStr(st.latest)}（台灣時間）<br>已收集 ${st.hours} 小時` +
+    (behind > 1 ? `，<span style="color:var(--gold)">補抓中，還差約 ${behind} 小時</span>` : '');
+  [OV, ARB] = await Promise.all([api('overview'), api('arb')]);
+  render();
+}
+
+function sortRows(rows, key) {
+  const [k, d] = SORT[key];
+  if (k === 'name') return rows.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant') * d);
+  return rows.slice().sort((a, b) => ((a[k] ?? -1e18) - (b[k] ?? -1e18)) * d);
+}
+function th(key, k, label, cls = '') {
+  const s = SORT[key]; const arrow = s[0] === k ? (s[1] < 0 ? ' ▼' : ' ▲') : '';
+  return `<th class="${cls}" data-sort="${key}:${k}">${label}${arrow}</th>`;
+}
+
+function render() {
+  const m = $('#main');
+  if (!OV || !OV.items.length) { m.innerHTML = '<div class="empty">還沒有資料，程式正在從賽季開始補抓，每小時一筆，請稍候幾分鐘再重新整理。</div>'; return; }
+  if (TAB === 'invest') renderInvest(m);
+  else if (TAB === 'arb') renderArb(m);
+  else if (TAB === 'spread') renderSpread(m);
+  else renderAll(m);
+}
+
+function tableRows(rows, key) {
+  return rows.map(o => `<tr class="row" data-id="${esc(o.id)}">
+    <td>${nameCell(o)}</td><td>${priceCell(o)}</td>
+    <td>${pct(o.chg1h)}</td><td>${pct(o.chg24h)}</td><td>${pct(o.chg7d)}</td>
+    <td>${pct(o.trendDay)}<br><span class="mut">R² ${o.r2.toFixed(2)}</span></td>
+    <td>${fmt(o.vol24, 0)}${o.volSurge > 1.5 ? `<span class="tag v">量增 ${o.volSurge.toFixed(1)}x</span>` : ''}</td>
+    <td class="l">${o.cross === 'golden' ? '<span class="tag g">黃金交叉</span>' : o.cross === 'death' ? '<span class="tag d">死亡交叉</span>' : ''}</td>
+    <td>${spark(o.spark)}</td>
+    ${key === 'invest' ? `<td><b>${o.score.toFixed(1)}</b></td>` : ''}
+  </tr>`).join('');
+}
+function head(key) {
+  return `<tr>${th(key, 'name', '商品', 'l')}${th(key, 'price', '價格')}${th(key, 'chg1h', '1 小時')}${th(key, 'chg24h', '24 小時')}${th(key, 'chg7d', '7 天')}
+    ${th(key, 'trendDay', '48h 趨勢/日')}${th(key, 'vol24', '24h 成交額(崇高)')}<th class="l">訊號</th><th>近 72 小時</th>
+    ${key === 'invest' ? th(key, 'score', '投資分數') : ''}</tr>`;
+}
+
+function renderInvest(m) {
+  let rows = OV.items.filter(o => o.liquid && o.score > 0);
+  rows = sortRows(rows, 'invest').slice(0, 60);
+  m.innerHTML = `<p class="hint">挑出 24 小時成交額夠大、近 48 小時穩定上漲的商品。投資分數 ＝ 每日趨勢 × 趨勢穩定度(R²)，再加上黃金交叉、成交量放大的加分。分數高代表「漲得穩又有人在買」，但不保證會繼續漲。</p>
+    <table><thead>${head('invest')}</thead><tbody>${tableRows(rows, 'invest')}</tbody></table>`;
+}
+function renderAll(m) {
+  const q = (window._q || '').trim().toLowerCase();
+  let rows = OV.items.filter(o => !q || o.name.toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q));
+  rows = sortRows(rows, 'all');
+  m.innerHTML = `<div class="toolbar"><input type="search" id="q" placeholder="搜尋商品（中文或英文）" value="${esc(window._q || '')}">
+    <span class="mut">共 ${rows.length} 項，點任一列看 K 線</span></div>
+    <table><thead>${head('all')}</thead><tbody>${tableRows(rows.slice(0, 400), 'all')}</tbody></table>`;
+  const inp = $('#q'); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+  inp.oninput = () => { window._q = inp.value; renderAll(m); };
+}
+function renderArb(m) {
+  const cs = ARB.cycles || [];
+  m.innerHTML = `<p class="hint">三角套利：用成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。資料是上一個完整小時的成交均價，實際掛單價會變動，「已持續」越多小時代表價差越穩定、越可能真的做得到。每段交易對成交額至少 ${fmt(100)} 崇高才列入。</p>` +
+    (cs.length ? `<div class="cards">${cs.slice(0, 60).map(c => `<div class="card">
+      <h3>${c.path.map(esc).join(' → ')} → ${esc(c.path[0])}</h3>
+      <div><span class="big">+${c.profitPct.toFixed(2)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span></div>
+      <ol>${c.legs.map(l => `<li>1 <b>${esc(l.from)}</b> 換 <b>${fmt(l.rate, 4)}</b> ${esc(l.to)}</li>`).join('')}</ol>
+    </div>`).join('')}</div>` : '<div class="empty">這一小時沒有超過門檻的三角套利。</div>');
+}
+function renderSpread(m) {
+  const ss = ARB.spreads || [];
+  m.innerHTML = `<p class="hint">買賣價差：同一個交易對在這一小時內成交比例的最低到最高範圍。價差大、成交額又高的市場，適合掛「低買單＋高賣單」賺差價。</p>
+    <table><thead><tr><th class="l">交易對</th><th>均價（1 個前者＝？後者）</th><th>低</th><th>高</th><th>價差</th><th>成交額(崇高)</th></tr></thead><tbody>` +
+    ss.slice(0, 150).map(s => `<tr class="row" data-id="${esc(s.ids[0] === 'Metadata/Items/Currency/CurrencyAddModToRare' ? s.ids[1] : s.ids[0])}">
+      <td class="l">${esc(s.a)} ⇄ ${esc(s.b)}</td><td>${fmt(s.mid, 4)}</td><td>${fmt(s.low, 4)}</td><td>${fmt(s.high, 4)}</td>
+      <td class="up">${s.spreadPct.toFixed(1)}%</td><td>${fmt(s.volEx, 0)}</td></tr>`).join('') + '</tbody></table>';
+}
+
+// ---------------------------------------------------------------- 詳細 K 線
+async function openDetail(id) {
+  if (!OV.items.some(x => x.id === id)) return;
+  CUR = id; $('#detail').style.display = 'block';
+  const d = await api('candles', id);
+  d.candles = aggregate(d.candles, TF);
+  const info = d.info || {};
+  $('#dName').textContent = d.name; $('#dIcon').src = info.icon || '';
+  $('#dIcon').style.visibility = info.icon ? 'visible' : 'hidden';
+  const o = OV.items.find(x => x.id === id);
+  $('#dSub').innerHTML = (info.en ? esc(info.en) + '　' : '') + (o ? `現價 ${fmt(o.price)} 崇高　24h ${pct(o.chg24h)}　7 天 ${pct(o.chg7d)}` : '');
+  drawChart(d.candles);
+  $('#mk').innerHTML = `<table><thead><tr><th class="l">可直接兌換的商品（最新一小時）</th><th>1 個本商品換</th><th>成交額(崇高)</th></tr></thead><tbody>` +
+    d.markets.slice(0, 40).map(x => `<tr class="row" data-id="${esc(x.otherId)}"><td class="l">${esc(x.other)}</td><td>${fmt(x.rate, 4)}</td><td>${fmt(x.volEx, 0)}</td></tr>`).join('') + '</tbody></table>';
+}
+function closeDetail() { $('#detail').style.display = 'none'; CUR = null; }
+
+function drawChart(candles) {
+  const el = $('#chart'); el.innerHTML = '';
+  const div = $('#inDiv').checked && OV.divine ? OV.divine : 1;
+  chart = LightweightCharts.createChart(el, {
+    autoSize: true,
+    layout: {background: {color: '#1d1916'}, textColor: '#9b8c7c'},
+    grid: {vertLines: {color: '#2a231e'}, horzLines: {color: '#2a231e'}},
+    timeScale: {timeVisible: true, secondsVisible: false},
+    localization: {locale: 'zh-TW', priceFormatter: p => fmt(p)},
+    rightPriceScale: {scaleMargins: {top: 0.08, bottom: 0.25}},
+  });
+  const off = -new Date().getTimezoneOffset() * 60; // 以本地時間顯示
+  const cs = chart.addCandlestickSeries({upColor: '#3fbf7f', downColor: '#e5534b', borderVisible: false,
+    wickUpColor: '#3fbf7f', wickDownColor: '#e5534b'});
+  const data = candles.map(c => ({time: c.t + off, open: c.o / div, high: c.h / div, low: c.l / div, close: c.c / div}));
+  cs.setData(data);
+  const vol = chart.addHistogramSeries({priceScaleId: 'v', priceFormat: {type: 'volume'}, color: '#5a4630'});
+  chart.priceScale('v').applyOptions({scaleMargins: {top: 0.8, bottom: 0}});
+  vol.setData(candles.map(c => ({time: c.t + off, value: c.v})));
+  const ma = (n, color) => {
+    const s = chart.addLineSeries({color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false});
+    const out = [];
+    for (let i = n - 1; i < data.length; i++) {
+      let sum = 0; for (let k = i - n + 1; k <= i; k++) sum += data[k].close;
+      out.push({time: data[i].time, value: sum / n});
+    }
+    s.setData(out);
+  };
+  ma(6, '#f2c14e'); ma(24, '#6ea8fe');
+  chart.timeScale().fitContent();
+}
+
+// ---------------------------------------------------------------- 事件
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  TAB = b.dataset.tab; render();
+});
+document.querySelectorAll('#tf button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#tf button').forEach(x => x.classList.toggle('on', x === b));
+  TF = b.dataset.tf; if (CUR) openDetail(CUR);
+});
+$('#inDiv').onchange = () => CUR && openDetail(CUR);
+document.addEventListener('click', e => {
+  const s = e.target.closest('th[data-sort]');
+  if (s) {
+    const [key, k] = s.dataset.sort.split(':');
+    SORT[key] = SORT[key][0] === k ? [k, -SORT[key][1]] : [k, -1];
+    if (k === 'name') SORT[key] = [k, 1];
+    render(); return;
+  }
+  const r = e.target.closest('tr.row');
+  if (r && r.dataset.id) openDetail(r.dataset.id);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDetail(); });
+$('#detail').addEventListener('click', e => { if (e.target.id === 'detail') closeDetail(); });
+
+load();
+setInterval(load, 10 * 60 * 1000);
+</script>
+</body>
+</html>
