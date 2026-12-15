@@ -53,7 +53,8 @@
   #detail .top h2 { margin: 0; font-size: 20px; }
   #detail .close { margin-left: auto; background: none; border: 1px solid var(--line); color: var(--text);
                    border-radius: 6px; padding: 4px 12px; cursor: pointer; }
-  #chart { flex: 1; min-height: 300px; margin-top: 10px; }
+  #chart { flex: 1; min-height: 260px; margin-top: 10px; }
+  #vchart { height: 110px; border-top: 1px solid var(--line); }
   #mk { max-height: 180px; overflow: auto; margin-top: 10px; }
   .tf button { background: var(--bg); border: 1px solid var(--line); color: var(--muted); padding: 3px 10px;
                border-radius: 5px; cursor: pointer; }
@@ -70,7 +71,7 @@
   <nav>
     <button data-tab="invest" class="on">投資排行</button>
     <button data-tab="arb">三角套利</button>
-    <button data-tab="spread">買賣價差</button>
+    <button data-tab="spread">掛單賺價差</button>
     <button data-tab="all">全部商品</button>
   </nav>
   <div id="status">載入中…</div>
@@ -88,8 +89,9 @@
     <label class="chk"><input type="checkbox" id="inDiv">以神聖石計價</label>
     <button class="close" onclick="closeDetail()">關閉 ✕</button>
   </div>
-  <div class="legend">K 線：開＝上一小時收盤，收＝本小時成交均價，高低＝本小時成交比例範圍。<span style="color:#f2c14e">━ MA6</span>　<span style="color:#6ea8fe">━ MA24</span>　柱狀＝成交額（崇高石）</div>
+  <div class="legend">K 線：開＝上一小時收盤，收＝本小時成交均價，高低＝本小時成交比例範圍。<span style="color:#f2c14e">━ MA6</span>　<span style="color:#6ea8fe">━ MA24</span>　下方柱狀＝每小時成交額（崇高石）</div>
   <div id="chart"></div>
+  <div id="vchart"></div>
   <div id="mk"></div>
 </div></div>
 <footer>資料來源：Grinding Gear Games 官方通貨交易所 API（每小時歷史資料，約延遲 1 小時）。本工具非官方產品。
@@ -230,11 +232,23 @@ function renderArb(m) {
 }
 function renderSpread(m) {
   const ss = ARB.spreads || [];
-  m.innerHTML = `<p class="hint">買賣價差：同一個交易對在這一小時內成交比例的最低到最高範圍（已排除偏離均價 2 倍以上的怪成交）。價差大、成交額又高的市場，適合掛「低買單＋高賣單」賺差價。</p>
-    <table><thead><tr><th class="l">交易對</th><th>均價（1 個前者＝？後者）</th><th>低</th><th>高</th><th>價差</th><th>成交額(崇高)</th></tr></thead><tbody>` +
-    ss.slice(0, 150).map(s => `<tr class="row" data-id="${esc(s.ids[0] === 'Metadata/Items/Currency/CurrencyAddModToRare' ? s.ids[1] : s.ids[0])}">
-      <td class="l">${esc(s.a)} ⇄ ${esc(s.b)}</td><td>${fmt(s.mid, 4)}</td><td>${fmt(s.low, 4)}</td><td>${fmt(s.high, 4)}</td>
-      <td class="up">${s.spreadPct.toFixed(1)}%</td><td>${fmt(s.volEx, 0)}</td></tr>`).join('') + '</tbody></table>';
+  m.innerHTML = `<p class="hint">掛單賺價差：在交易所對同一個商品<b>同時掛一張收購單和一張賣出單</b>，兩邊都成交就賺中間的差價。
+    建議價是依上一小時實際成交範圍算的（收購價偏低、賣出價偏高，但都在有人成交過的範圍內）。「每輪」＝買進再賣出建議數量一次，
+    數量抓上一小時成交量的 1/10，避免自己把價格推走。掛單前請先看交易所目前的價格，必要時微調。</p>
+    <table><thead><tr><th class="l">商品</th><th>建議收購價</th><th>建議賣出價</th><th>每個賺</th><th>建議每輪數量</th>
+    <th>每輪約賺</th><th>每輪需本金</th><th>上一小時成交</th></tr></thead><tbody>` +
+    ss.slice(0, 150).map(s => {
+      const img = s.icon ? `<img src="${esc(s.icon)}" loading="lazy" alt="">` : '<span style="width:26px"></span>';
+      return `<tr class="row" data-id="${esc(s.goodsId)}">
+      <td class="l"><div class="name">${img}<div>${esc(s.goods)}<small>用${esc(s.quote)}交易</small></div></div></td>
+      <td>${fmt(s.buy, 3)} ${esc(s.quote)}</td>
+      <td>${fmt(s.sell, 3)} ${esc(s.quote)}</td>
+      <td class="up">${fmt(s.unitProfitEx)} 崇高<br><span class="mut">+${s.marginPct.toFixed(0)}%</span></td>
+      <td>${fmt(s.qty, 0)} 個</td>
+      <td><b style="color:var(--gold)">${fmt(s.roundProfitEx, 0)} 崇高</b></td>
+      <td>${fmt(s.capitalEx, 0)} 崇高</td>
+      <td>${fmt(s.hourUnits, 0)} 個<br><span class="mut">${fmt(s.volEx, 0)} 崇高</span></td></tr>`;
+    }).join('') + '</tbody></table>';
 }
 
 // ---------------------------------------------------------------- 詳細 K 線
@@ -254,24 +268,29 @@ async function openDetail(id) {
 }
 function closeDetail() { $('#detail').style.display = 'none'; CUR = null; }
 
+let vchart = null;
 function drawChart(candles) {
-  const el = $('#chart'); el.innerHTML = '';
+  const el = $('#chart'), vel = $('#vchart');
+  if (chart) { chart.remove(); chart = null; }
+  if (vchart) { vchart.remove(); vchart = null; }
   const div = $('#inDiv').checked && OV.divine ? OV.divine : 1;
-  chart = LightweightCharts.createChart(el, {
+  const base = {
     autoSize: true,
     layout: {background: {color: '#1d1916'}, textColor: '#9b8c7c'},
     grid: {vertLines: {color: '#2a231e'}, horzLines: {color: '#2a231e'}},
     timeScale: {timeVisible: true, secondsVisible: false},
     localization: {locale: 'zh-TW', priceFormatter: p => fmt(p)},
-    rightPriceScale: {scaleMargins: {top: 0.08, bottom: 0.25}},
-  });
+    rightPriceScale: {minimumWidth: 80},
+  };
+  chart = LightweightCharts.createChart(el, {...base, rightPriceScale: {...base.rightPriceScale, scaleMargins: {top: 0.08, bottom: 0.05}}});
+  vchart = LightweightCharts.createChart(vel, {...base, rightPriceScale: {...base.rightPriceScale, scaleMargins: {top: 0.1, bottom: 0}},
+    timeScale: {...base.timeScale, visible: false}});
   const off = -new Date().getTimezoneOffset() * 60; // 以本地時間顯示
   const cs = chart.addCandlestickSeries({upColor: '#3fbf7f', downColor: '#e5534b', borderVisible: false,
     wickUpColor: '#3fbf7f', wickDownColor: '#e5534b'});
   const data = candles.map(c => ({time: c.t + off, open: c.o / div, high: c.h / div, low: c.l / div, close: c.c / div}));
   cs.setData(data);
-  const vol = chart.addHistogramSeries({priceScaleId: 'v', priceFormat: {type: 'volume'}, color: '#5a4630'});
-  chart.priceScale('v').applyOptions({scaleMargins: {top: 0.8, bottom: 0}});
+  const vol = vchart.addHistogramSeries({priceFormat: {type: 'volume'}, color: '#7a5f3d'});
   vol.setData(candles.map(c => ({time: c.t + off, value: c.v})));
   const ma = (n, color) => {
     const s = chart.addLineSeries({color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false});
@@ -284,6 +303,13 @@ function drawChart(candles) {
   };
   ma(6, '#f2c14e'); ma(24, '#6ea8fe');
   chart.timeScale().fitContent();
+  // 兩張圖同步捲動、縮放
+  let syncing = false;
+  const link = (src, dst) => src.timeScale().subscribeVisibleLogicalRangeChange(r => {
+    if (syncing || !r) return; syncing = true; dst.timeScale().setVisibleLogicalRange(r); syncing = false;
+  });
+  link(chart, vchart); link(vchart, chart);
+  vchart.timeScale().setVisibleLogicalRange(chart.timeScale().getVisibleLogicalRange());
 }
 
 // ---------------------------------------------------------------- 事件

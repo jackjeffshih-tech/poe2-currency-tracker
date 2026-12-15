@@ -43,7 +43,7 @@ EXALT = "Metadata/Items/Currency/CurrencyAddModToRare"
 DIVINE = "Metadata/Items/Currency/CurrencyModValues"
 CHAOS = "Metadata/Items/Currency/CurrencyRerollRare"
 ANCHORS = [EXALT, DIVINE, CHAOS]
-MODEL_VERSION = "2"  # 價格計算方式改版時遞增，會自動用已存的原始資料重算 K 線
+MODEL_VERSION = "3"  # 價格計算方式改版時遞增，會自動用已存的原始資料重算 K 線
 
 DEFAULT_CONFIG = {
     "league": "Conquerors of Wraeclast",
@@ -196,8 +196,9 @@ def compute_hour_prices(rows):
             return False
         # 優先用跟崇高石直接交易的市場（最主要的計價貨幣）；
         # 沒有或量太小時，才用成交額最大的那條換算路線，避免冷門市場的怪價格把均價拉歪
-        direct = [r_ for r_ in rs if r_[3] == EXALT and r_[1] >= 20]
-        best = direct[0] if direct else max(rs, key=lambda r_: r_[1])
+        biggest = max(rs, key=lambda r_: r_[1])
+        direct = [r_ for r_ in rs if r_[3] == EXALT and r_[1] >= 20 and r_[1] >= 0.3 * biggest[1]]
+        best = direct[0] if direct else biggest
         p = best[0]
         imps = [q for r_ in rs for q in r_[2] if p / 2 <= q <= p * 2]
         hi = max(imps + [p])
@@ -227,11 +228,20 @@ def build_candles_for_hour(con, ts):
     prices = compute_hour_prices(rows)
     out = []
     for item, (c, h, l, v) in prices.items():
-        prev = con.execute(
-            "SELECT c FROM candle WHERE item=? AND ts<? AND ts>=? ORDER BY ts DESC LIMIT 1",
-            (item, ts, ts - 6 * 3600),
-        ).fetchone()
-        o = prev[0] if prev else c
+        hist = con.execute(
+            "SELECT c, vol_ex FROM candle WHERE item=? AND ts<? AND ts>=? ORDER BY ts DESC",
+            (item, ts, ts - 24 * 3600),
+        ).fetchall()
+        o = hist[0][0] if hist and hist[0] else c
+        if len(hist) >= 4:
+            # 小量的離譜成交（相對近期中位數差 2.5 倍以上、成交額又低於平常）不採用，沿用前一小時價格
+            med_c = sorted(x[0] for x in hist[:6])[len(hist[:6]) // 2]
+            med_v = sorted(x[1] for x in hist)[len(hist) // 2]
+            if med_c > 0 and (c > med_c * 2.5 or c < med_c / 2.5) and v < med_v:
+                c = o
+            band_lo, band_hi = med_c / 2.5, med_c * 2.5
+            h = min(h, band_hi)
+            l = max(l, band_lo)
         out.append((item, ts, o, max(h, o, c), min(l, o, c), c, v))
     con.execute("DELETE FROM candle WHERE ts=?", (ts,))
     con.executemany("INSERT INTO candle VALUES (?,?,?,?,?,?,?)", out)
@@ -635,7 +645,7 @@ def compute_arbitrage(con, cfg):
                 })
     cycles.sort(key=lambda c: (c["suspect"], -min(c["persistHours"], 3), -c["estProfitEx"]))
 
-    # 單一市場的小時內價差（掛單低買高賣空間）
+    # 掛單低買高賣建議：同一交易對一小時內的成交價範圍
     px = _prices_at(con, last)
     spreads = []
     for a, b, va, vb, loa, lob, hia, hib in con.execute(
@@ -643,29 +653,54 @@ def compute_arbitrage(con, cfg):
     ):
         if not va or not vb or va < 20 or vb < 20:
             continue
-        vol_ex = max(va * px.get(a, 0), vb * px.get(b, 0))
+        # 決定「商品」與「計價貨幣」：計價用 崇高/混沌/神聖 中較便宜的那個
+        anchors = [x for x in (a, b) if x in ANCHORS]
+        if not anchors:
+            continue
+        if len(anchors) == 2:
+            quote = min(anchors, key=lambda x: px.get(x, 1e9))
+        else:
+            quote = anchors[0]
+        goods = b if quote == a else a
+        vq, vg = (va, vb) if quote == a else (vb, va)
+        rq_lo, rg_lo = (loa, lob) if quote == a else (lob, loa)
+        rq_hi, rg_hi = (hia, hib) if quote == a else (hib, hia)
+        pq = px.get(quote)
+        if not pq:
+            continue
+        vol_ex = vq * pq
         if vol_ex < cfg["spread_min_volume_ex"]:
             continue
-        mid = vb / va  # 1 a = mid b
+        mid = vq / vg  # 1 個商品 = mid 個計價貨幣
         qs = []
-        for ra, rb in ((loa, lob), (hia, hib)):
+        for rq, rg in ((rq_lo, rg_lo), (rq_hi, rg_hi)):
             # 比例是整數（例如 1:1、3:2），數字太小時精度不夠，略過
-            if ra and rb and ra > 0 and rb > 0 and max(ra, rb) >= 10:
-                q = rb / ra
+            if rq and rg and rq > 0 and rg > 0 and max(rq, rg) >= 10:
+                q = rq / rg
                 if mid / 2 <= q <= mid * 2:
                     qs.append(q)
         if len(qs) < 2:
             continue
         lo, hi = min(qs), max(qs)
-        sp = (hi - lo) / mid * 100
-        if sp < 1:
+        # 建議價：收購價取「最低成交價～均價」中間，賣出價取「均價～最高成交價」中間，比較容易成交
+        buy = (lo + mid) / 2
+        sell = (mid + hi) / 2
+        if sell <= buy * 1.02:
             continue
+        unit_ex = (sell - buy) * pq
+        qty = max(1, int(vg * 0.1))  # 每輪數量：這一小時成交量的 1/10，避免自己吃掉整個市場
         spreads.append({
-            "a": display_name(names, a), "b": display_name(names, b),
-            "ids": [a, b], "mid": mid, "low": lo, "high": hi,
-            "spreadPct": sp, "volEx": vol_ex,
+            "goods": display_name(names, goods), "quote": display_name(names, quote),
+            "goodsId": goods, "quoteId": quote,
+            "icon": (names.get(goods) or {}).get("icon"),
+            "mid": mid, "low": lo, "high": hi, "buy": buy, "sell": sell,
+            "marginPct": (sell / buy - 1) * 100,
+            "unitProfitEx": unit_ex, "qty": qty,
+            "roundProfitEx": unit_ex * qty,
+            "capitalEx": buy * pq * qty,
+            "hourUnits": vg, "volEx": vol_ex,
         })
-    spreads.sort(key=lambda s: -(s["spreadPct"] * math.log10(10 + s["volEx"])))
+    spreads.sort(key=lambda s: -s["roundProfitEx"])
     return {"ts": last, "cycles": cycles[:200], "spreads": spreads[:200]}
 
 
