@@ -14,7 +14,8 @@
          font: 14px/1.5 "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; }
   header { display: flex; align-items: center; gap: 16px; padding: 12px 20px;
            border-bottom: 1px solid var(--line); background: #191512; position: sticky; top: 0; z-index: 5; }
-  header h1 { font-size: 18px; margin: 0; color: var(--gold); letter-spacing: 1px; }
+  header h1 { font-size: 18px; margin: 0; color: var(--gold); letter-spacing: 1px; white-space: nowrap; }
+  header { flex-wrap: wrap; }
   #status { color: var(--muted); font-size: 12px; margin-left: auto; text-align: right; }
   nav { display: flex; gap: 4px; }
   nav button { background: none; border: 1px solid transparent; color: var(--muted); padding: 6px 14px;
