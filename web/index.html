@@ -457,7 +457,8 @@ function bestRoutes(from, target, qty) {
   // 太冷門的路線（一小時成交額不到 200 崇高）不列入；比直接換多 15% 以上的多半是冷門市場怪價格，標示出來
   return res.filter(r => r.minVol >= 200 && r.amount >= 1)
     .map(r => ({...r, thin: valEx > r.minVol * 0.3, odd: direct && direct.amount > 0 && r.amount > direct.amount * 1.15}))
-    .sort((a, b) => (a.odd - b.odd) || (b.amount - a.amount)).slice(0, 4);
+    .sort((a, b) => (a.odd - b.odd) || (b.amount - a.amount))
+    .filter((r, i, arr) => i < 4 || r.path.length === 2);  // 前 4 名，再加上「直接換」當比較基準
 }
 function advice(o) {
   if (!o) return ['mut', '沒有近期成交資料'];
