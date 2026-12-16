@@ -94,6 +94,7 @@
     <button data-tab="all">全部商品</button>
     <button data-tab="lineage">族裔寶石</button>
     <button data-tab="hold">持有通貨</button>
+    <button data-tab="sell">賣價比較</button>
   </nav>
   <div class="ccy" id="ccy" title="計價貨幣">計價：
     <button data-c="E">崇高 E</button><button data-c="C">混沌 C</button><button data-c="D">神聖 D</button>
@@ -283,6 +284,7 @@ function render() {
   else if (TAB === 'spread') renderSpread(m);
   else if (TAB === 'hold') renderHold(m);
   else if (TAB === 'lineage') renderAll(m, '族裔寶石');
+  else if (TAB === 'sell') renderSell(m);
   else renderAll(m);
 }
 
@@ -578,6 +580,56 @@ function bindHold(m) {
     try { await navigator.clipboard.writeText(link); $('#hMsg').textContent = '已複製！在其他電腦或手機貼上這個網址打開，就會帶入同樣的持有通貨。'; }
     catch (e) { prompt('複製這個網址：', link); }
   };
+}
+
+// ---------------------------------------------------------------- 賣價比較：賣 E、C 還是 D 划算
+let SELL = {};
+try { SELL = JSON.parse(localStorage.getItem('sellq') || '{}'); } catch (e) { SELL = {}; }
+function renderSell(m) {
+  const pD = ccyPriceEx('D'), pC = ccyPriceEx('C');
+  m.innerHTML = `<p class="hint">輸入你打算開的賣價（可以只填兩個），網站依<b>目前交易所匯率</b>換算成同一種貨幣，告訴你收哪一種最划算。
+    匯率是上一小時的成交均價。</p>
+    <div class="hcard"><b>目前匯率</b>　1 神聖石 ＝ <b>${fmt(pD)}</b> 崇高 ＝ <b>${fmt(pD / pC)}</b> 混沌　｜　1 混沌石 ＝ <b>${fmt(pC)}</b> 崇高</div>
+    <div class="form">
+      <label>賣 <input id="sE" type="number" min="0" step="any" value="${SELL.E ?? ''}" style="width:100px"> 崇高 E</label>
+      <label>賣 <input id="sC" type="number" min="0" step="any" value="${SELL.C ?? ''}" style="width:100px"> 混沌 C</label>
+      <label>賣 <input id="sD" type="number" min="0" step="any" value="${SELL.D ?? ''}" style="width:100px"> 神聖 D</label>
+      <button class="btn ghost" id="sClear">清除</button>
+    </div>
+    <div id="sOut"></div>`;
+  const calc = () => {
+    SELL = {E: $('#sE').value, C: $('#sC').value, D: $('#sD').value};
+    localStorage.setItem('sellq', JSON.stringify(SELL));
+    const rate = {E: 1, C: pC, D: pD};
+    const offers = Object.keys(rate).filter(k => parseFloat(SELL[k]) > 0).map(k => ({k, n: parseFloat(SELL[k]), ex: parseFloat(SELL[k]) * rate[k]}));
+    const out = $('#sOut');
+    if (offers.length < 2) { out.innerHTML = '<div class="empty">請至少填兩種貨幣的賣價，例如 15 崇高 和 3 混沌。</div>'; return; }
+    offers.sort((a, b) => b.ex - a.ex);
+    const best = offers[0], worst = offers[offers.length - 1];
+    const label = o => `${fmt(o.n)} ${CCY[o.k].name}`;
+    const conv = (ex, k) => `${fmt(ex / rate[k])} ${CCY[k].name}`;
+    const same = best.ex - worst.ex < best.ex * 0.005;
+    out.innerHTML = `<div class="hcard" style="border-color:var(--up)">
+        ${same ? '<b>差不多，賣哪個都一樣</b>（差距不到 0.5%）'
+          : `<b style="font-size:18px">賣 <span class="up">${label(best)}</span> 最划算</b>　比賣 ${label(worst)} 多賺
+             <b class="up">${conv(best.ex - worst.ex, 'E')}</b>（${((best.ex / worst.ex - 1) * 100).toFixed(1)}%）`}
+      </div>
+      <table><thead><tr><th class="l">賣價</th><th>等於崇高</th><th>等於混沌</th><th>等於神聖</th><th>跟最佳比</th></tr></thead><tbody>` +
+      offers.map((o, i) => `<tr><td class="l"><b>${label(o)}</b>${i === 0 && !same ? ' <span class="tag g">最划算</span>' : ''}</td>
+        <td>${conv(o.ex, 'E')}</td><td>${conv(o.ex, 'C')}</td><td>${conv(o.ex, 'D')}</td>
+        <td>${i === 0 ? '–' : `<span class="down">-${((1 - o.ex / best.ex) * 100).toFixed(1)}%</span>`}</td></tr>`).join('') +
+      `</tbody></table>
+      <div class="hcard" style="margin-top:12px"><b>如果想改用其他貨幣開價，要開多少才不吃虧</b>（跟「${label(best)}」等值）<br>` +
+      ['E', 'C', 'D'].filter(k => k !== best.k).map(k => `${CCY[k].name}：至少 <b>${conv(best.ex, k)}</b>`).join('　｜　') +
+      `<br><span class="mut">遊戲交易只能整數，換成整數就是：` +
+      ['E', 'C', 'D'].filter(k => k !== best.k).map(k => {
+        const need = best.ex / rate[k], n = Math.ceil(need - 1e-9);
+        return n >= 1 ? `${CCY[k].name}開 ${n} 個以上` : `${CCY[k].name}不到 1 個，沒辦法用它開價`;
+      }).join('、') + `。</span></div>`;
+  };
+  ['sE', 'sC', 'sD'].forEach(id => $('#' + id).oninput = calc);
+  $('#sClear').onclick = () => { SELL = {}; localStorage.removeItem('sellq'); renderSell(m); };
+  calc();
 }
 
 // ---------------------------------------------------------------- 詳細 K 線
