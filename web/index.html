@@ -624,7 +624,7 @@ function renderSell(m) {
       `<br><span class="mut">遊戲交易只能整數，換成整數就是：` +
       ['E', 'C', 'D'].filter(k => k !== best.k).map(k => {
         const need = best.ex / rate[k], n = Math.ceil(need - 1e-9);
-        return n >= 1 ? `${CCY[k].name}開 ${n} 個以上` : `${CCY[k].name}不到 1 個，沒辦法用它開價`;
+        return need >= 1 ? `${CCY[k].name}開 ${n} 個以上` : `${CCY[k].name}不到 1 個，沒辦法用它開價`;
       }).join('、') + `。</span></div>`;
   };
   ['sE', 'sC', 'sD'].forEach(id => $('#' + id).oninput = calc);
