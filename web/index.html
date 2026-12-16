@@ -27,6 +27,10 @@
   .ccy button.on { color: #ffffff; background: var(--gold); border-color: var(--gold); }
   main { padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
   .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .subtabs button { background: var(--panel); border: 1px solid var(--line); color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; font-size: 13px; }
+  .subtabs button small { opacity: .7; }
+  .subtabs button.on { color: #fff; background: var(--accent, #b0702a); border-color: transparent; }
   .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
   input[type=search], select { background: var(--panel); border: 1px solid var(--line); color: var(--text);
                padding: 6px 10px; border-radius: 6px; font: inherit; }
@@ -220,28 +224,27 @@ function derive(o) {
 }
 
 // ---------------------------------------------------------------- 商品分類
+// 類別：優先用官方交易網站（國際服繁中）的分類，沒有的再依物品路徑判斷
 function catOf(o) {
+  if (o.cat) return o.cat;
   const id = o.id;
-  if (o.cat === '族裔寶石') return '族裔寶石';
-  if (/\/Gems?\//.test(id)) return /Uncut/.test(id) ? '未切割寶石' : '其他輔助寶石';
+  if (/Delirium/.test(id)) return '譫妄異域';
+  if (/Expedition/.test(id)) return '死境探險';
+  if (/Breach/.test(id)) return '裂痕聯盟';
+  if (/Idol|Omen|Ritual/.test(id)) return '祭祀';
+  if (/\/Gems?\//.test(id)) return /Uncut/.test(id) ? '未切割的寶石' : '其他寶石';
   if (/SoulCores\/Rune/.test(id)) return '符文';
-  if (/SoulCores\/SoulCore/.test(id)) return '靈魂核心';
-  if (/SoulCores\/Talisman/.test(id)) return '護身符';
-  if (/SoulCores\/Idol/.test(id)) return '神像';
-  if (/SoulCores\//.test(id)) return '其他鑲嵌物';
-  if (/Currency\/Omen/.test(id)) return '預兆';
-  if (/Essence/.test(id)) return '精髓';
-  if (/DistilledEmotion/.test(id)) return '液態情緒';
-  if (/Verisium/.test(id)) return '維里西姆';
-  if (/Conquerors|AbyssalBench/.test(id)) return '征服者／深淵工藝';
-  if (/MapFragments|Pinnacle|Ultimatum|Expedition/.test(id)) return '碎片、鑰匙與日誌';
+  if (/MapFragments|Pinnacle|Ultimatum/.test(id)) return '碎片';
   return '通貨';
+}
+function catList() {
+  const cats = {};
+  OV.items.forEach(o => { const c = catOf(o); cats[c] = (cats[c] || 0) + 1; });
+  return Object.keys(cats).sort((x, y) => (x === '通貨' ? -1 : y === '通貨' ? 1 : cats[y] - cats[x])).map(c => [c, cats[c]]);
 }
 let CATF = '全部';
 function catSelect() {
-  const cats = {};
-  OV.items.forEach(o => { const c = catOf(o); cats[c] = (cats[c] || 0) + 1; });
-  return `<select id="catf">${['全部', ...Object.keys(cats).sort()].map(c =>
+  return `<select id="catf">${['全部', ...catList().map(x => x[0])].map(c =>
     `<option ${c === CATF ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
 }
 function bindCat(m, fn) { const el = m.querySelector('#catf'); if (el) el.onchange = () => { CATF = el.value; fn(m); }; }
@@ -313,19 +316,30 @@ function renderInvest(m) {
   bindCat(m, renderInvest);
 }
 function renderAll(m, fixedCat) {
-  const q = (window._q || '').trim().toLowerCase();
   const cf = fixedCat || CATF;
-  let rows = OV.items.filter(o => (cf === '全部' || catOf(o) === cf) &&
-    (!q || o.name.toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q))).map(derive);
-  rows = sortRows(rows, 'all');
-  m.innerHTML = `<div class="toolbar"><input type="search" id="q" placeholder="搜尋商品（中文或英文）" value="${esc(window._q || '')}">
-    ${fixedCat ? '' : '分類：' + catSelect()}
-    <span class="mut">共 ${rows.length} 項，點任一列看 K 線</span></div>
+  const listHtml = () => {
+    const q = (window._q || '').trim().toLowerCase();
+    let rows = OV.items.filter(o => (cf === '全部' || catOf(o) === cf) &&
+      (!q || o.name.toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q))).map(derive);
+    rows = sortRows(rows, 'all');
+    return { count: `共 ${rows.length} 項，點任一列看 K 線`,
+      table: `<table><thead>${head('all')}</thead><tbody>${tableRows(rows.slice(0, 400), 'all')}</tbody></table>` };
+  };
+  const L = listHtml();
+  const subtabs = fixedCat ? '' : `<div class="subtabs">${[['全部', OV.items.length], ...catList()].map(([c, n]) =>
+    `<button data-cat="${esc(c)}" class="${c === CATF ? 'on' : ''}">${esc(c)} <small>${n}</small></button>`).join('')}</div>`;
+  m.innerHTML = subtabs + `<div class="toolbar"><input type="search" id="q" placeholder="搜尋商品（中文或英文）" value="${esc(window._q || '')}">
+    <span class="mut" id="qCount">${L.count}</span></div>
     ${fixedCat === '族裔寶石' ? '<p class="hint">族裔寶石（Lineage Support Gems）：在官方通貨交易所交易的特殊輔助寶石。點任一列看 K 線，點欄位標題可排序。</p>' : ''}
-    <table><thead>${head('all')}</thead><tbody>${tableRows(rows.slice(0, 400), 'all')}</tbody></table>`;
+    <div id="qList">${L.table}</div>`;
   const inp = $('#q'); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
-  inp.oninput = () => { window._q = inp.value; renderAll(m, fixedCat); };
-  if (!fixedCat) bindCat(m, renderAll);
+  // 只更新表格、不重畫搜尋框，注音/倉頡等輸入法組字中也不更新，才能正常打中文
+  let composing = false;
+  const update = () => { window._q = inp.value; const r = listHtml(); $('#qCount').textContent = r.count; $('#qList').innerHTML = r.table; };
+  inp.addEventListener('compositionstart', () => { composing = true; });
+  inp.addEventListener('compositionend', () => { composing = false; update(); });
+  inp.addEventListener('input', e => { if (composing || e.isComposing) return; update(); });
+  m.querySelectorAll('.subtabs button').forEach(b => b.onclick = () => { CATF = b.dataset.cat; renderAll(m); });
 }
 // ---------------------------------------------------------------- 三角套利整數掛單
 // 交易所只能整數交易：每一步「付 X 個、換 Y 個」都要是整數。
