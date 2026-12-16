@@ -2,7 +2,7 @@ name: 每小時更新行情
 
 on:
   schedule:
-    - cron: "10 * * * *"   # 每小時第 10 分（UTC），官方上一小時資料已出來
+    - cron: "7,37 * * * *"   # 每 30 分鐘檢查一次（UTC），官方上一小時資料出來就會抓到
   workflow_dispatch:        # 也可以在 Actions 頁面手動按「Run workflow」
   push:
     branches: [main]
