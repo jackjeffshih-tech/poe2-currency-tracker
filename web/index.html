@@ -364,16 +364,33 @@ function planCycle(ids, rates, held, capEx) {
   const cands = new Set();
   for (let x = Math.max(1, maxX - 3000); x <= maxX; x++) cands.add(x);
   for (let x = 1; x <= Math.min(maxX, 3000); x++) cands.add(x);
-  let best = null;
+  let best = null, blocked = null;
   for (const x of cands) {
     const r = simulate(rates, x);
     if (!r) continue;
+    r.gold = cycleGold(ids, r.steps);
     // 損益以崇高計：拿回的 a − 付出的 a，零頭也按市價算進去
     const leftEx = r.left.reduce((t, l) => t + l.n * (priceEx(ids[l.k]) || 0), 0);
     const gainEx = (r.back - r.steps[0].give) * pa + leftEx;
+    // 金幣不夠付手續費的數量不能做
+    if (GOLD_HAVE != null && r.gold.total > GOLD_HAVE) {
+      if (gainEx > 0 && (!blocked || gainEx > blocked.gainEx)) blocked = {gainEx, gold: r.gold.total, x};
+      continue;
+    }
     if (!best || gainEx > best.gainEx + 1e-9 || (Math.abs(gainEx - best.gainEx) < 1e-9 && x < best.x)) best = {...r, x, gainEx, leftEx, capped: maxX < Math.floor(held)};
   }
-  return best && best.gainEx > 0 ? best : null;
+  if (best && best.gainEx > 0) { if (blocked && blocked.gainEx > best.gainEx) best.goldLimited = blocked; return best; }
+  return blocked ? {noGold: true, blocked} : null;
+}
+function minGoldFor(ids, rates, held, capEx) {
+  const pa = priceEx(ids[0]) || 0; let maxX = Math.floor(held), min = Infinity;
+  if (pa > 0 && capEx) maxX = Math.min(maxX, Math.max(1, Math.floor(capEx / pa)));
+  for (let x = 1; x <= Math.min(maxX, 3000); x++) {
+    const r = simulate(rates, x); if (!r) continue;
+    const leftEx = r.left.reduce((t, l) => t + l.n * (priceEx(ids[l.k]) || 0), 0);
+    if ((r.back - r.steps[0].give) * pa + leftEx > 0) min = Math.min(min, cycleGold(ids, r.steps).total);
+  }
+  return min;
 }
 function heldOf(id) { return HOLD.filter(h => h.id === id).reduce((t, h) => t + h.qty, 0); }
 function planHtml(c, startId) {
@@ -382,6 +399,10 @@ function planHtml(c, startId) {
   const rates = c.legs.slice(k).concat(c.legs.slice(0, k)).map(l => l.rate);
   const held = heldOf(startId);
   const p = planCycle(ids, rates, held, c.minLegVolEx * 0.2);
+  if (p && p.noGold) {
+    // 最便宜、還能賺錢的做法要多少金幣
+    return `<div class="route" style="font-size:13px"><span class="tag d">金幣不夠</span> 用你持有的 ${fmt(held)} 個${esc(nm(startId))}跑這條，手續費至少要 ${fmt(minGoldFor(ids, rates, held, c.minLegVolEx * 0.2), 0)} 金幣，你只有 ${fmt(GOLD_HAVE, 0)} 金幣，<b>先不要做</b>。</div>`;
+  }
   if (!p) return `<div class="mut" style="font-size:13px">用你持有的 ${fmt(held)} 個${esc(nm(startId))}，整數化之後賺不到錢（數量太少或零頭吃掉利潤）。</div>`;
   const n = i => esc(nm(ids[i % 3]));
   return `<div class="route best" style="font-size:13px">
@@ -394,13 +415,14 @@ function planHtml(c, startId) {
     ${(() => { const g = cycleGold(ids, p.steps);
       return `<br>金幣花費：<b>${fmt(g.total, 0)}</b> 金幣${g.unknown.length ? `<span class="mut">（不含 ${g.unknown.map(nm).map(esc).join('、')}，手續費未知）</span>` : ''}` +
         (p.gainEx > 0 && g.total > 0 ? `　<span class="mut">＝ 每賺 1 ${U()} 花 ${fmt(g.total / cv(p.gainEx), 0)} 金幣</span>` : ''); })()}
+    ${p.goldLimited ? `<br><span class="mut">受金幣限制（你有 ${fmt(GOLD_HAVE, 0)} 金幣）只建議做到這個量；金幣夠的話最多可賺約 ${fmt(cv(p.goldLimited.gainEx))} ${U()}（要 ${fmt(p.goldLimited.gold, 0)} 金幣）。</span>` : ''}
     ${p.capped ? `<br><span class="mut">只用了 ${fmt(p.x, 0)} 個：超過這個量會占到市場一小時成交量的 20% 以上，容易把價格推走。</span>` : ''}
   </div>`;
 }
 
 function renderArb(m) {
   const cs = ARB.cycles || [];
-  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。有在「持有通貨」輸入持有量的話，每張卡片會直接算出每一步要掛的整數數量（交易所只能整數交易）。「已持續」越多小時越可能真的做得到。每張卡片也會算交易所的<b>金幣手續費</b>（依換到的物品每個收固定金幣，掛單就扣、取消不退）。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
+  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。有在「持有通貨」輸入持有量的話，每張卡片會直接算出每一步要掛的整數數量（交易所只能整數交易）。「已持續」越多小時越可能真的做得到。每張卡片也會算交易所的<b>金幣手續費</b>（依換到的物品每個收固定金幣，掛單就扣、取消不退）${GOLD_HAVE != null ? `；你目前有 <b>${fmt(GOLD_HAVE, 0)}</b> 金幣，建議數量會控制在付得起的範圍` : '；到「持有通貨」填上持有金幣，建議數量就會控制在付得起的範圍'}。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
     (cs.length ? `<div class="cards">${cs.slice(0, 60).map(c => `<div class="card">
       <h3>${c.path.map(esc).join(' → ')} → ${esc(c.path[0])}</h3>
       <div><span class="big">+${c.profitPct.toFixed(1)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span>${c.suspect ? '<span class="tag d">疑似異常</span>' : ''}</div>
@@ -469,6 +491,9 @@ const GOLD_EN = {'Scroll of Wisdom': 1, 'Orb of Augmentation': 20, 'Orb of Trans
   'Regal Orb': 120, 'Exalted Orb': 120, 'Chaos Orb': 160, 'Vaal Orb': 160, 'Divine Orb': 800,
   'Lesser Jeweller\'s Orb': 200, 'Greater Jeweller\'s Orb': 600, 'Perfect Jeweller\'s Orb': 1000,
   'Orb of Chance': 1000, 'Orb of Annulment': 1000, 'Artificer\'s Orb': 1000, 'Mirror of Kalandra': 25000};
+let GOLD_HAVE = null;  // 持有金幣；null = 沒填，不限制
+{ const g = parseFloat(localStorage.getItem('goldhave')); GOLD_HAVE = g >= 0 ? g : null; }
+function setGoldHave(v) { GOLD_HAVE = v >= 0 ? v : null; if (GOLD_HAVE == null) localStorage.removeItem('goldhave'); else localStorage.setItem('goldhave', GOLD_HAVE); }
 let GOLDF = {};
 try { GOLDF = JSON.parse(localStorage.getItem('goldfee') || '{}'); } catch (e) { GOLDF = {}; }
 function goldFee(id) {
@@ -514,8 +539,16 @@ function bestRoutes(from, target, qty) {
   const direct = res.find(r => r.path.length === 2);
   // 太冷門的路線（一小時成交額不到 200 崇高）不列入；比直接換多 15% 以上的多半是冷門市場怪價格，標示出來
   return res.filter(r => r.minVol >= 200 && r.amount >= 1)
-    .map(r => ({...r, thin: valEx > r.minVol * 0.3, odd: direct && direct.amount > 0 && r.amount > direct.amount * 1.15}))
-    .sort((a, b) => (a.odd - b.odd) || (b.amount - a.amount))
+    .map(r => {
+      // 手續費：每一步依換到的物品每個收固定金幣
+      const gets = [...r.mid, r.amount], to = r.path.slice(1);
+      let gold = 0, goldUnknown = false;
+      gets.forEach((n, i) => { const f = goldFee(to[i]); if (f == null) goldUnknown = true; else gold += f * n; });
+      const noGold = GOLD_HAVE != null && gold > GOLD_HAVE;
+      return {...r, gold, goldUnknown, noGold, affordQty: noGold ? Math.floor(qty * GOLD_HAVE / gold) : qty,
+        thin: valEx > r.minVol * 0.3, odd: direct && direct.amount > 0 && r.amount > direct.amount * 1.15};
+    })
+    .sort((a, b) => (a.odd - b.odd) || (a.noGold - b.noGold) || (b.amount - a.amount))
     .filter((r, i, arr) => i < 4 || r.path.length === 2);  // 前 4 名，再加上「直接換」當比較基準
 }
 function advice(o) {
@@ -533,6 +566,7 @@ function importFromHash() {
   try { list = JSON.parse(b64dec(location.hash.slice(8))); } catch (e) { alertHold('匯入連結格式不對。'); return; }
   const out = [], miss = [];
   for (const [key, qty, cost, ccy] of list) {
+    if (key === 'Gold') { setGoldHave(+qty); continue; }
     const o = OV.items.find(x => x.id === key || x.en === key || x.name === key);
     if (!o) { miss.push(key); continue; }
     out.push({id: o.id, qty: +qty});
@@ -546,6 +580,7 @@ function importFromHash() {
 function alertHold(t) { window._holdMsg = t; }
 function exportLink() {
   const data = HOLD.map(h => [(OV.items.find(x => x.id === h.id) || {}).en || h.id, h.qty]);
+  if (GOLD_HAVE != null) data.push(['Gold', GOLD_HAVE]);
   return location.origin + location.pathname + '#import=' + b64enc(JSON.stringify(data));
 }
 
@@ -558,6 +593,7 @@ function renderHold(m) {
       <datalist id="hitems">${opts}</datalist>
       <input id="hQty" type="number" min="0" step="1" placeholder="數量" style="width:110px">
       <button class="btn" id="hAdd">加入</button>
+      <label style="margin-left:12px">持有金幣 <input id="hGold" type="number" min="0" step="1000" value="${GOLD_HAVE ?? ''}" placeholder="沒填就不限制" style="width:130px"></label>
       ${HOLD.length ? '<button class="btn ghost" id="hExport" title="複製連結，到其他電腦或手機打開就會帶入同樣的持有通貨">複製匯入連結</button>' : ''}
       <span class="mut" id="hMsg">${esc(window._holdMsg || '')}</span>
     </div>`;
@@ -591,8 +627,10 @@ function renderHold(m) {
       d += rs.length ? rs.map((x, k) => {
         const extra = direct && x !== direct ? ` <span class="${x.amount >= direct.amount ? 'up' : 'down'}">比直接換${x.amount >= direct.amount ? '多' : '少'} ${fmt(Math.abs(x.amount / direct.amount - 1) * 100, 1)}%</span>` : '';
         const steps = x.mid.length ? `（先換到 ${fmt(x.mid[0], 0)} 個${esc(nm(x.path[1]))}）` : '';
-        return `<div class="route ${k === 0 && !x.odd ? 'best' : ''}">${k === 0 && !x.odd ? '<b>最佳：</b>' : ''}${x.path.map(nm).map(esc).join(' → ')}
+        return `<div class="route ${k === 0 && !x.odd && !x.noGold ? 'best' : ''}">${k === 0 && !x.odd && !x.noGold ? '<b>最佳：</b>' : ''}${x.path.map(nm).map(esc).join(' → ')}
           ，可換到 <b>${fmt(x.amount, 0)} 個${U()}石</b>${steps}${extra}
+          <span class="mut">｜手續費 ${fmt(x.gold, 0)} 金幣${x.goldUnknown ? '（部分物品手續費未知）' : ''}</span>
+          ${x.noGold ? `<span class="tag d">金幣不夠</span><span class="mut">你的金幣只夠先換 ${fmt(x.affordQty, 0)} 個${esc(nm(x.path[0]))}</span>` : ''}
           ${x.odd ? '<span class="tag d">疑似異常價格，先到交易所確認</span>' : ''}
           ${x.thin ? '<span class="tag d">你的量偏大，可能會把價格推走</span>' : ''}</div>`;
       }).join('') : '<div class="mut">上一小時找不到足夠成交量的換匯路線。</div>';
@@ -630,6 +668,7 @@ function bindHold(m) {
     if (v > 0) HOLD[+inp.dataset.qty].qty = v; else HOLD.splice(+inp.dataset.qty, 1);
     saveHold(); renderHold(m);
   });
+  $('#hGold').onchange = () => { const v = $('#hGold').value.trim(); setGoldHave(v === '' ? null : parseFloat(v)); renderHold(m); };
   const ex = $('#hExport');
   if (ex) ex.onclick = async () => {
     const link = exportLink();
