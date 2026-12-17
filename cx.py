@@ -18,6 +18,7 @@ import gzip
 import json
 import math
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -28,6 +29,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from datetime import datetime, timezone
+from html import unescape as html_unescape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -458,6 +460,43 @@ def cached(key, fn):
     return val
 
 
+POE2DB_GOLD = "https://poe2db.tw/tw/Currency_Exchange"
+
+
+def _slug_key(x):
+    """把 poe2db 網址或英文名正規化：Silas' Hunger、/tw/Silas_Hunger -> silashunger"""
+    x = urllib.parse.unquote(x or "").rsplit("/", 1)[-1]
+    return re.sub(r"[^a-z0-9]", "", x.lower())
+
+
+def refresh_gold_fees(con, force=False):
+    """交易所金幣手續費（每個物品固定金幣，依收到的物品收費）。來源 poe2db.tw 的 Currency_Exchange 頁，一天抓一次。"""
+    last = int(state_get(con, "gold_fetched", 0) or 0)
+    if not force and time.time() - last < 86400 and state_get(con, "gold_fees"):
+        return
+    try:
+        html = http_get(POE2DB_GOLD, 60).decode("utf-8", "replace")
+    except Exception as e:
+        log("金幣手續費下載失敗（沿用舊資料）：{}".format(e))
+        return
+    fees = {}
+    for href, zh, gold in re.findall(r'<a [^>]*href="([^"]+)"[^>]*>([^<]+)</a>\s*<span>([\d,]+)</span>', html):
+        fees.setdefault(_slug_key(href), [html_unescape(zh.strip()), int(gold.replace(",", ""))])
+    if len(fees) < 100:
+        log("金幣手續費解析結果太少（{} 筆），沿用舊資料".format(len(fees)))
+        return
+    state_set(con, "gold_fees", json.dumps(fees, ensure_ascii=False))
+    state_set(con, "gold_fetched", int(time.time()))
+    log("金幣手續費更新：{} 筆".format(len(fees)))
+
+
+def gold_fees(con):
+    try:
+        return json.loads(state_get(con, "gold_fees") or "{}")
+    except Exception:
+        return {}
+
+
 def item_names(con):
     return {r[0]: {"en": r[1], "zh": r[2], "icon": r[3], "cat": r[4]}
             for r in con.execute("SELECT id,en,zh,icon,cat FROM item")}
@@ -820,9 +859,16 @@ def export_site(con, cfg, out_dir):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
 
+    refresh_gold_fees(con)
+    fees = gold_fees(con)
     ov = compute_overview(con, cfg)
     for o in ov["items"]:
         o["f"] = item_file(o["id"])
+        g = fees.get(_slug_key(o.get("en")))
+        if g:
+            o["gold"] = g[1]
+            if o["name"] == o.get("en") and g[0]:
+                o["name"] = g[0]  # 沒有繁中名稱的（例如部分族裔寶石）用 poe2db 的國際服繁中名
     arb = compute_arbitrage(con, cfg)
     names = item_names(con)
     for o in ov["items"]:

@@ -121,7 +121,7 @@
   <div id="vchart"></div>
   <div id="mk"></div>
 </div></div>
-<footer>資料來源：Grinding Gear Games 官方通貨交易所 API（每小時歷史資料，約延遲 1 小時）。本工具非官方產品。
+<footer>資料來源：Grinding Gear Games 官方通貨交易所 API（每小時歷史資料，約延遲 1 小時）。交易所金幣手續費：<a href="https://poe2db.tw/tw/Currency_Exchange" target="_blank" rel="noopener">poe2db.tw</a>（每天更新）。本工具非官方產品。
   圖表：<a href="https://www.tradingview.com/" target="_blank">TradingView Lightweight Charts™</a></footer>
 
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
@@ -486,7 +486,7 @@ function graph() {
 }
 const nm = id => { const o = OV.items.find(x => x.id === id); return o ? o.name : id.split('/').pop(); };
 // ---------------------------------------------------------------- 交易所金幣手續費
-// 掛單時依「想換到的物品」每個收固定金幣（1.0 版公開資料），付款時扣、取消不退。
+// 掛單時依「想換到的物品」每個收固定金幣，付款時扣、取消不退。資料優先用 poe2db.tw（每天自動更新），下表是備援。
 const GOLD_EN = {'Scroll of Wisdom': 1, 'Orb of Augmentation': 20, 'Orb of Transmutation': 50,
   'Regal Orb': 120, 'Exalted Orb': 120, 'Chaos Orb': 160, 'Vaal Orb': 160, 'Divine Orb': 800,
   'Lesser Jeweller\'s Orb': 200, 'Greater Jeweller\'s Orb': 600, 'Perfect Jeweller\'s Orb': 1000,
@@ -499,6 +499,7 @@ try { GOLDF = JSON.parse(localStorage.getItem('goldfee') || '{}'); } catch (e) {
 function goldFee(id) {
   if (GOLDF[id] != null) return GOLDF[id];
   const o = OV.items.find(x => x.id === id);
+  if (o && o.gold != null) return o.gold;  // poe2db.tw 的交易所手續費資料（每天更新）
   const en = id === EX_ID ? 'Exalted Orb' : (o && o.en);
   return GOLD_EN[en] ?? null;  // null = 還不知道
 }
@@ -519,7 +520,7 @@ function goldPerEx(c) {
 function goldInputs(ids) {
   const unk = [...new Set(ids)].filter(id => goldFee(id) == null);
   if (!unk.length) return '';
-  return `<div class="mut" style="font-size:12px;margin-top:4px">還不知道這些物品的金幣手續費（在遊戲掛單時畫面會顯示，填「每個」的金幣數）：
+  return `<div class="mut" style="font-size:12px;margin-top:4px">poe2db 也查不到這些物品的金幣手續費（在遊戲掛單時畫面會顯示，填「每個」的金幣數）：
     ${unk.map(id => `<label style="white-space:nowrap">${esc(nm(id))} <input type="number" min="0" step="1" data-gold="${esc(id)}" style="width:70px"></label>`).join(' ')}</div>`;
 }
 // 找出把 qty 個 from 換成 target 的路線：直接換，或經過一種中間商品
@@ -749,7 +750,7 @@ async function openDetail(id) {
   $('#dName').textContent = d.name; $('#dIcon').src = info.icon || '';
   $('#dIcon').style.visibility = info.icon ? 'visible' : 'hidden';
   const o0 = OV.items.find(x => x.id === id), o = o0 && derive(o0);
-  $('#dSub').innerHTML = (info.en ? esc(info.en) + '　' : '') + (o ? `現價 ${fmt(o.price)} ${U()}　24h ${pct(o.chg24h)}　7 天 ${pct(o.chg7d)}` : '');
+  $('#dSub').innerHTML = (info.en ? esc(info.en) + '　' : '') + (o ? `現價 ${fmt(o.price)} ${U()}　24h ${pct(o.chg24h)}　7 天 ${pct(o.chg7d)}` + (goldFee(o.id) != null ? `　交易所手續費 ${fmt(goldFee(o.id), 0)} 金幣/個` : '') : '');
   drawChart(d.candles);
   $('#mk').innerHTML = `<table><thead><tr><th class="l">可直接兌換的商品（最新一小時）</th><th>1 個本商品換</th><th>成交額(${U()})</th></tr></thead><tbody>` +
     d.markets.slice(0, 40).map(x => `<tr class="row" data-id="${esc(x.otherId)}"><td class="l">${esc(x.other)}</td><td>${fmt(x.rate, 4)}</td><td>${fmt(cv(x.volEx), 0)}</td></tr>`).join('') + '</tbody></table>';
