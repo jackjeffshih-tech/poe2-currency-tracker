@@ -96,7 +96,6 @@
     <button data-tab="arb">三角套利</button>
     <button data-tab="spread">掛單賺價差</button>
     <button data-tab="all">全部商品</button>
-    <button data-tab="lineage">族裔寶石</button>
     <button data-tab="hold">持有通貨</button>
     <button data-tab="sell">賣價比較</button>
   </nav>
@@ -286,7 +285,6 @@ function render() {
   else if (TAB === 'arb') renderArb(m);
   else if (TAB === 'spread') renderSpread(m);
   else if (TAB === 'hold') renderHold(m);
-  else if (TAB === 'lineage') renderAll(m, '族裔寶石');
   else if (TAB === 'sell') renderSell(m);
   else renderAll(m);
 }
