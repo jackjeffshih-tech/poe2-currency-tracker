@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 55
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy1.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -67,7 +67,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # 部署偶爾會遇到 GitHub 暫時找不到剛上傳的檔案，失敗就等一下再試
+      - id: deploy1
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.deploy1.outcome == 'failure'
+        run: sleep 45
       - id: deploy
+        if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
   # GitHub 的排程常常不觸發，這裡用「接力」：每次跑完等到下一個整點過 12 分，再自己觸發下一次。
