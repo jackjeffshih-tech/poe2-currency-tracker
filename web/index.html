@@ -388,25 +388,35 @@ function planHtml(c, startId) {
   const n = i => esc(nm(ids[i % 3]));
   return `<div class="route best" style="font-size:13px">
     <b>依你持有的（${fmt(held)} 個${esc(nm(startId))}）建議這樣掛：</b>
-    <ol style="margin:4px 0 4px;padding-left:20px">${p.steps.map((st, i) =>
-      `<li>付 <b>${fmt(st.give, 0)}</b> 個${n(i)} → 換 <b>${fmt(st.get, 0)}</b> 個${n(i + 1)}　<span class="mut">（比例 ${st.give}:${st.get}）</span></li>`).join('')}</ol>
+    <ol style="margin:4px 0 4px;padding-left:20px">${p.steps.map((st, i) => { const f = goldFee(ids[(i + 1) % 3]);
+      return `<li>付 <b>${fmt(st.give, 0)}</b> 個${n(i)} → 換 <b>${fmt(st.get, 0)}</b> 個${n(i + 1)}　<span class="mut">（比例 ${st.give}:${st.get}，手續費 ${f == null ? '?' : fmt(f * st.get, 0)} 金幣）</span></li>`; }).join('')}</ol>
     拿回 <b>${fmt(p.back, 0)}</b> 個${n(0)}，淨賺 <b class="up">${fmt(p.back - p.steps[0].give, 0)} 個${n(0)}</b>
     ${p.left.length ? `，另外剩零頭 ${p.left.map(l => `${fmt(l.n, 0)} 個${n(l.k)}`).join('、')}` : ''}
     ，合計約 <b class="up">+${fmt(cv(p.gainEx))} ${U()}</b>
+    ${(() => { const g = cycleGold(ids, p.steps);
+      return `<br>金幣花費：<b>${fmt(g.total, 0)}</b> 金幣${g.unknown.length ? `<span class="mut">（不含 ${g.unknown.map(nm).map(esc).join('、')}，手續費未知）</span>` : ''}` +
+        (p.gainEx > 0 && g.total > 0 ? `　<span class="mut">＝ 每賺 1 ${U()} 花 ${fmt(g.total / cv(p.gainEx), 0)} 金幣</span>` : ''); })()}
     ${p.capped ? `<br><span class="mut">只用了 ${fmt(p.x, 0)} 個：超過這個量會占到市場一小時成交量的 20% 以上，容易把價格推走。</span>` : ''}
   </div>`;
 }
 
 function renderArb(m) {
   const cs = ARB.cycles || [];
-  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。有在「持有通貨」輸入持有量的話，每張卡片會直接算出每一步要掛的整數數量（交易所只能整數交易）。「已持續」越多小時越可能真的做得到。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
+  m.innerHTML = `<p class="hint">三角套利：用上一小時的成交均價繞一圈（A→B→C→A），換回來比本金多就列出來。排序看「估計每小時可賺」＝利潤率 × 三段中最小的成交額（市場一小時就只成交這麼多，做不到更大）。有在「持有通貨」輸入持有量的話，每張卡片會直接算出每一步要掛的整數數量（交易所只能整數交易）。「已持續」越多小時越可能真的做得到。每張卡片也會算交易所的<b>金幣手續費</b>（依換到的物品每個收固定金幣，掛單就扣、取消不退）。利潤超過 50% 的多半是冷門市場的異常成交，標成「疑似異常」放最後，進場前一定要先在交易所確認現價與掛單數量。</p>` +
     (cs.length ? `<div class="cards">${cs.slice(0, 60).map(c => `<div class="card">
       <h3>${c.path.map(esc).join(' → ')} → ${esc(c.path[0])}</h3>
       <div><span class="big">+${c.profitPct.toFixed(1)}%</span>　<span class="mut">已持續 ${c.persistHours} 小時</span>${c.suspect ? '<span class="tag d">疑似異常</span>' : ''}</div>
       <div class="mut" style="font-size:13px">估計每小時可賺 <b style="color:var(--gold)">${fmt(cv(c.estProfitEx), 0)}</b> ${U()}（最小一段成交額 ${fmt(cv(c.minLegVolEx), 0)} ${U()}）</div>
+      ${(() => { const g = goldPerEx(c); const per = g.g / (c.profitPct / 100);
+        return g.unknown.length === c.ids.length ? '' : `<div class="mut" style="font-size:13px">金幣手續費：每投入 1 ${U()} 繞一圈約 ${fmt(g.g * rateNow(), 0)} 金幣，<b>每賺 1 ${U()} 約花 ${fmt(per * rateNow(), 0)} 金幣</b>${g.unknown.length ? `（不含 ${g.unknown.map(nm).map(esc).join('、')}）` : ''}</div>`; })()}
       <ol>${c.legs.map(l => `<li>1 <b>${esc(l.from)}</b> 換 <b>${fmt(l.rate, 4)}</b> ${esc(l.to)}　<span class="mut">成交 ${fmt(cv(l.volEx), 0)} ${U()}</span></li>`).join('')}</ol>
       ${arbPlanFor(c)}
+      ${goldInputs(c.ids)}
     </div>`).join('')}</div>` : '<div class="empty">這一小時沒有超過門檻的三角套利。</div>');
+  m.querySelectorAll('[data-gold]').forEach(inp => inp.onchange = () => {
+    const v = parseFloat(inp.value); if (!(v >= 0)) return;
+    GOLDF[inp.dataset.gold] = v; localStorage.setItem('goldfee', JSON.stringify(GOLDF)); renderArb(m);
+  });
 }
 function arbPlanFor(c) {
   // 從持倉裡價值最高、又在這條路線上的貨幣出發
@@ -455,6 +465,40 @@ function graph() {
   return GRAPH = {ts: ARB.ts, out};
 }
 const nm = id => { const o = OV.items.find(x => x.id === id); return o ? o.name : id.split('/').pop(); };
+// ---------------------------------------------------------------- 交易所金幣手續費
+// 掛單時依「想換到的物品」每個收固定金幣（1.0 版公開資料），付款時扣、取消不退。
+const GOLD_EN = {'Scroll of Wisdom': 1, 'Orb of Augmentation': 20, 'Orb of Transmutation': 50,
+  'Regal Orb': 120, 'Exalted Orb': 120, 'Chaos Orb': 160, 'Vaal Orb': 160, 'Divine Orb': 800,
+  'Lesser Jeweller\'s Orb': 200, 'Greater Jeweller\'s Orb': 600, 'Perfect Jeweller\'s Orb': 1000,
+  'Orb of Chance': 1000, 'Orb of Annulment': 1000, 'Artificer\'s Orb': 1000, 'Mirror of Kalandra': 25000};
+let GOLDF = {};
+try { GOLDF = JSON.parse(localStorage.getItem('goldfee') || '{}'); } catch (e) { GOLDF = {}; }
+function goldFee(id) {
+  if (GOLDF[id] != null) return GOLDF[id];
+  const o = OV.items.find(x => x.id === id);
+  const en = id === EX_ID ? 'Exalted Orb' : (o && o.en);
+  return GOLD_EN[en] ?? null;  // null = 還不知道
+}
+function cycleGold(ids, steps) {
+  // steps[i].get 個 ids[i+1]，每一步依換到的物品收費
+  let total = 0; const unknown = [];
+  steps.forEach((st, i) => { const id = ids[(i + 1) % ids.length]; const f = goldFee(id);
+    if (f == null) { if (!unknown.includes(id)) unknown.push(id); } else total += f * st.get; });
+  return {total, unknown};
+}
+// 每投入 1 崇高本金繞一圈要花多少金幣（用來算「每賺 1 崇高花多少金幣」）
+function goldPerEx(c) {
+  let g = 0; const unknown = [];
+  c.ids.forEach((id, i) => { const to = c.ids[(i + 1) % c.ids.length]; const f = goldFee(to); const p = priceEx(to);
+    if (f == null || !p) unknown.push(to); else g += f / p; });
+  return {g, unknown};
+}
+function goldInputs(ids) {
+  const unk = [...new Set(ids)].filter(id => goldFee(id) == null);
+  if (!unk.length) return '';
+  return `<div class="mut" style="font-size:12px;margin-top:4px">還不知道這些物品的金幣手續費（在遊戲掛單時畫面會顯示，填「每個」的金幣數）：
+    ${unk.map(id => `<label style="white-space:nowrap">${esc(nm(id))} <input type="number" min="0" step="1" data-gold="${esc(id)}" style="width:70px"></label>`).join(' ')}</div>`;
+}
 // 找出把 qty 個 from 換成 target 的路線：直接換，或經過一種中間商品
 function bestRoutes(from, target, qty) {
   const g = graph().out, res = [], valEx = qty * (priceEx(from) || 0);
