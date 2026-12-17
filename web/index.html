@@ -369,9 +369,10 @@ function planCycle(ids, rates, held, capEx) {
     const r = simulate(rates, x);
     if (!r) continue;
     r.gold = cycleGold(ids, r.steps);
-    // 損益以崇高計：拿回的 a − 付出的 a，零頭也按市價算進去
-    const leftEx = r.left.reduce((t, l) => t + l.n * (priceEx(ids[l.k]) || 0), 0);
-    const gainEx = (r.back - r.steps[0].give) * pa + leftEx;
+    // 損益只算「拿回的 a − 實際付出的 a」；中途沒用完的零頭不算進去
+    r.left = r.left.filter(l => l.k > 0);
+    const leftEx = 0;
+    const gainEx = (r.back - r.steps[0].give) * pa;
     // 金幣不夠付手續費的數量不能做
     if (GOLD_HAVE != null && r.gold.total > GOLD_HAVE) {
       if (gainEx > 0 && (!blocked || gainEx > blocked.gainEx)) blocked = {gainEx, gold: r.gold.total, x};
@@ -387,8 +388,7 @@ function minGoldFor(ids, rates, held, capEx) {
   if (pa > 0 && capEx) maxX = Math.min(maxX, Math.max(1, Math.floor(capEx / pa)));
   for (let x = 1; x <= Math.min(maxX, 3000); x++) {
     const r = simulate(rates, x); if (!r) continue;
-    const leftEx = r.left.reduce((t, l) => t + l.n * (priceEx(ids[l.k]) || 0), 0);
-    if ((r.back - r.steps[0].give) * pa + leftEx > 0) min = Math.min(min, cycleGold(ids, r.steps).total);
+    if (r.back - r.steps[0].give > 0) min = Math.min(min, cycleGold(ids, r.steps).total);
   }
   return min;
 }
@@ -409,14 +409,14 @@ function planHtml(c, startId) {
     <b>依你持有的（${fmt(held)} 個${esc(nm(startId))}）建議這樣掛：</b>
     <ol style="margin:4px 0 4px;padding-left:20px">${p.steps.map((st, i) => { const f = goldFee(ids[(i + 1) % 3]);
       return `<li>付 <b>${fmt(st.give, 0)}</b> 個${n(i)} → 換 <b>${fmt(st.get, 0)}</b> 個${n(i + 1)}　<span class="mut">（比例 ${st.give}:${st.get}，手續費 ${f == null ? '?' : fmt(f * st.get, 0)} 金幣）</span></li>`; }).join('')}</ol>
-    拿回 <b>${fmt(p.back, 0)}</b> 個${n(0)}，淨賺 <b class="up">${fmt(p.back - p.steps[0].give, 0)} 個${n(0)}</b>
-    ${p.left.length ? `，另外剩零頭 ${p.left.map(l => `${fmt(l.n, 0)} 個${n(l.k)}`).join('、')}` : ''}
-    ，合計約 <b class="up">+${fmt(cv(p.gainEx))} ${U()}</b>
+    投入 <b>${fmt(p.steps[0].give, 0)}</b> 個${n(0)}，拿回 <b>${fmt(p.back, 0)}</b> 個${n(0)}，淨賺 <b class="up">${fmt(p.back - p.steps[0].give, 0)} 個${n(0)}</b>
+    ${ids[0] !== CCY[CC].id ? `<span class="mut">（換算約 +${fmt(cv(p.gainEx))} ${U()}）</span>` : ''}
+    ${p.left.length ? `<br><span class="mut">中途換不完、留在手上的：${p.left.map(l => `${fmt(l.n, 0)} 個${n(l.k)}`).join('、')}（不算進淨賺）</span>` : ''}
     ${(() => { const g = cycleGold(ids, p.steps);
       return `<br>金幣花費：<b>${fmt(g.total, 0)}</b> 金幣${g.unknown.length ? `<span class="mut">（不含 ${g.unknown.map(nm).map(esc).join('、')}，手續費未知）</span>` : ''}` +
         (p.gainEx > 0 && g.total > 0 ? `　<span class="mut">＝ 每賺 1 ${U()} 花 ${fmt(g.total / cv(p.gainEx), 0)} 金幣</span>` : ''); })()}
     ${p.goldLimited ? `<br><span class="mut">受金幣限制（你有 ${fmt(GOLD_HAVE, 0)} 金幣）只建議做到這個量；金幣夠的話最多可賺約 ${fmt(cv(p.goldLimited.gainEx))} ${U()}（要 ${fmt(p.goldLimited.gold, 0)} 金幣）。</span>` : ''}
-    ${p.capped ? `<br><span class="mut">只用了 ${fmt(p.x, 0)} 個：超過這個量會占到市場一小時成交量的 20% 以上，容易把價格推走。</span>` : ''}
+    ${p.capped ? `<br><span class="mut">只用了 ${fmt(p.steps[0].give, 0)} 個：超過這個量會占到市場一小時成交量的 20% 以上，容易把價格推走。</span>` : ''}
   </div>`;
 }
 
